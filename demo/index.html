@@ -1,0 +1,668 @@
+<title>Discipline cost explorer</title>
+<meta name="claude:search" content="A working copy of a cost-of-discipline engine that runs in the browser. Explore a fictional county's synthetic HR records, switch between a leadership and a consultant view, change any cost assumption and watch every figure recompute, open any disciplinary action to see each dollar's formula, see which work units stand out, price an intervention against what discipline costs, or upload your own HR export as CSV files and map its columns. Nothing is sent anywhere. Dark plum ground, white type, rose accents.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#1a0f1f;--panel:#241729;--deep:#140b18;--ink:#fff;--mute:#c9bbd2;--dusk:#8f7aa8;--rule:#3d2c46;--rose:#ff8fa3;--rosesoft:#4a2133}
+:root[data-theme=light],:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html{scroll-padding-top:72px}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,"Helvetica Neue",Arial,sans-serif;overflow-x:clip;margin:0}
+.band{padding-block:clamp(24px,3.5vw,52px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.in{max-width:1240px;margin:0 auto}
+.scroll{overflow-x:auto}
+h1,h2{font-family:"Inter Tight",Inter,sans-serif;font-weight:300;line-height:1.05;margin:0 0 .35em;letter-spacing:-.015em}
+h1{font-size:clamp(34px,5.6vw,58px);max-width:20ch}
+h2{font-size:clamp(28px,3.8vw,42px);max-width:26ch}
+h3{font-size:17px;margin:0 0 8px;font-weight:600}
+p{margin:0 0 1em;max-width:70ch}
+.mute{color:var(--mute)}
+small,.small{font-size:13px;color:var(--mute)}
+.note{background:var(--deep);font-size:14px;padding-block:10px;color:var(--mute)}
+.note b{color:var(--ink)}
+.kick{font-size:14px;color:var(--rose);font-weight:600;margin:0 0 10px}
+.bar-top{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--bg);border-bottom:1px solid var(--rule);padding-block:10px}
+body::before{content:"";position:fixed;top:0;left:0;right:0;height:env(safe-area-inset-top,0px);background:var(--bg);z-index:6}
+.ctl{display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center}
+.seg{display:inline-flex;border:1.5px solid var(--dusk);border-radius:999px;overflow:hidden}
+.seg button{font:inherit;font-size:14px;font-weight:600;min-height:40px;padding:6px 14px;border:0;background:transparent;color:var(--mute);cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.seg-l{font-size:13px;color:var(--mute);margin-right:6px}
+nav.tabs{display:flex;gap:4px;overflow-x:auto;margin-top:10px;scrollbar-width:none}
+nav.tabs a{flex:none;color:var(--mute);text-decoration:none;font-weight:600;font-size:15px;padding:10px 12px;border-bottom:3px solid transparent;min-height:44px}
+nav.tabs a[aria-current=page]{color:var(--ink);border-color:var(--rose)}
+button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid var(--rose);outline-offset:2px}
+.btn{font:inherit;font-size:15px;font-weight:600;min-height:44px;padding:8px 16px;border:1.5px solid var(--ink);border-radius:6px;background:transparent;color:var(--ink);cursor:pointer}
+.btn.p{background:var(--rose);border-color:var(--rose);color:#1a0f1f}
+.btn:disabled{opacity:.4;cursor:not-allowed}
+.hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:clamp(24px,4vw,56px);align-items:start}
+@media(max-width:900px){.hero{grid-template-columns:minmax(0,1fr)}}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:0 18px;border-top:1px solid var(--rule);margin-top:22px}
+.fig{padding:12px 0;border-bottom:1px solid var(--rule)}
+.fig b{display:block;font-family:"Inter Tight",sans-serif;font-weight:300;font-size:clamp(28px,3.6vw,40px);line-height:1.1}
+.fig span{font-size:14px;color:var(--mute)}
+.bars{display:grid;gap:10px}
+.bar{display:grid;grid-template-columns:minmax(0,12em) minmax(0,1fr) 7em;gap:10px;align-items:center;font-size:14px}
+.bar .t{height:24px;background:var(--panel);position:relative;border-radius:3px}
+.bar .f{position:absolute;top:0;bottom:0;background:var(--ink);border-radius:3px}
+.bar .f.r{background:var(--rose)}
+.bar .f.o{background:repeating-linear-gradient(135deg,var(--dusk) 0 3px,transparent 3px 7px)}
+.bar .v{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
+.bar .zero{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--mute)}
+@media(max-width:560px){.bar{grid-template-columns:minmax(0,1fr) 7em}.bar .t{grid-column:1/-1;grid-row:2}}
+.range{margin-top:28px}
+.rtrack{position:relative;height:40px;border-bottom:1.5px solid var(--mute);margin-top:6px}
+.rspan{position:absolute;bottom:0;height:12px;background:var(--dusk);opacity:.55}
+.rmark{position:absolute;bottom:0;width:3px;height:30px;background:var(--rose)}
+.rlab{display:flex;justify-content:space-between;font-size:13px;color:var(--mute);margin-top:6px;gap:8px;flex-wrap:wrap}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(24px,4vw,56px);align-items:start}
+@media(max-width:900px){.grid2{grid-template-columns:minmax(0,1fr)}}
+.picker{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:end;margin-bottom:16px}
+label.f{display:grid;gap:4px;font-size:14px;font-weight:600}
+input,select{font:inherit;font-size:16px;min-height:44px;padding:8px 10px;border:1.5px solid var(--dusk);border-radius:6px;background:var(--deep);color:var(--ink);width:100%}
+input.ph{border-color:var(--rose);background:var(--rosesoft)}
+input.rs{border-color:#e6c36a}
+table.mx{border-collapse:collapse;font-size:13px}
+.mx th{font-weight:500;text-align:left;padding:4px 8px;vertical-align:bottom;color:var(--mute)}
+.mx thead th.c{height:170px;white-space:nowrap}
+.mx thead th.c span{display:inline-block;transform:rotate(-55deg);transform-origin:left bottom;width:24px;translate:12px 0}
+.mx tbody th{white-space:nowrap;color:var(--ink)}
+.mx td{width:62px;height:36px;text-align:center;border:1px solid var(--bg);padding:0}
+.mx td button{all:unset;display:block;width:100%;height:36px;cursor:pointer;font-variant-numeric:tabular-nums;font-size:12px}
+.mx td button:focus-visible{outline:3px solid var(--rose);outline-offset:-3px}
+.mx td.sup{background:repeating-linear-gradient(135deg,var(--panel) 0 4px,transparent 4px 8px)}
+.mx td.sel button{outline:3px solid var(--ink);outline-offset:-3px}
+.mx td.tot{font-weight:600;color:var(--mute);font-size:12px}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--mute);margin-top:10px;align-items:center}
+.sw{display:inline-block;width:14px;height:14px;vertical-align:-2px;margin-right:6px;border-radius:2px}
+.panel{background:var(--panel);border-radius:10px;padding:18px 20px;margin-top:18px}
+table.t{border-collapse:collapse;width:100%;font-size:14px}
+table.map{table-layout:fixed}.map th:first-child{width:50%}.map select,.map input{min-width:0}
+@media(max-width:600px){table.map{table-layout:auto}}
+.t th{text-align:left;font-weight:600;color:var(--mute);font-size:13px;padding:8px 10px 8px 0;border-bottom:1px solid var(--rule)}
+.t td{padding:8px 10px 8px 0;border-bottom:1px solid var(--rule);vertical-align:top}
+.t td.n,.t th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.t tr.click{cursor:pointer}
+.t tr.click:hover td{background:var(--deep)}
+.t button.link{all:unset;cursor:pointer;color:var(--rose);font-weight:600;text-decoration:underline;text-underline-offset:3px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:16px}
+.card{background:var(--panel);border-radius:10px;padding:18px 20px;display:grid;gap:8px;align-content:start}
+.card .big{font-family:"Inter Tight",sans-serif;font-weight:300;font-size:44px;line-height:1;color:var(--rose)}
+.card p{font-size:14px;margin:0}
+.tag{display:inline-block;font-size:12px;font-weight:600;border:1.2px solid currentColor;border-radius:4px;padding:0 6px;margin-left:6px;vertical-align:2px}
+.tag.r{color:var(--rose)}.tag.y{color:#e6c36a}.tag.g{color:var(--mute)}
+.warn{border:1.5px solid var(--rose);border-radius:8px;padding:10px 14px;font-size:14px;margin-top:14px}
+.warn b{color:var(--rose)}
+.ok{border:1.5px solid var(--mute);border-radius:8px;padding:10px 14px;font-size:14px;margin-top:14px}
+.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:12px 16px}
+.fields small{font-weight:400}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 16px}
+.chips button{font:inherit;font-size:14px;font-weight:600;min-height:40px;padding:6px 12px;border:1.5px solid var(--dusk);border-radius:999px;background:transparent;color:var(--ink);cursor:pointer}
+.chips button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.checks{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:14px}
+.checks label{display:flex;gap:6px;align-items:center;min-height:32px}
+.checks input{width:18px;min-height:18px}
+.be{font-family:"Inter Tight",sans-serif;font-weight:300;font-size:clamp(44px,6vw,68px);line-height:1;color:var(--rose)}
+.drop{border:2px dashed var(--dusk);border-radius:12px;padding:26px;text-align:center;display:grid;gap:10px;justify-items:center}
+.drop.over{border-color:var(--rose);background:var(--rosesoft)}
+.drop input{width:auto;min-height:0;border:0;background:none}
+.steps{counter-reset:s}
+.step{border-top:1px solid var(--rule);padding-top:18px;margin-top:22px}
+details summary{cursor:pointer;color:var(--rose);font-weight:600;min-height:32px}
+code{font-size:13px;background:var(--deep);padding:1px 5px;border-radius:3px;overflow-wrap:anywhere}
+#boot{min-height:70vh;display:grid;align-content:center}
+#boot .track{height:6px;background:var(--panel);border-radius:3px;margin-top:18px;max-width:520px;overflow:hidden}
+#boot .fill{height:100%;width:0;background:var(--rose);transition:width .3s}
+#busy{position:fixed;right:max(16px,env(safe-area-inset-right,0px));bottom:max(16px,env(safe-area-inset-bottom,0px));background:var(--ink);color:var(--bg);font-weight:600;font-size:14px;padding:10px 16px;border-radius:999px;z-index:9}
+#msg{position:fixed;left:50%;translate:-50% 0;bottom:max(16px,env(safe-area-inset-bottom,0px));background:var(--rose);color:#1a0f1f;font-weight:600;font-size:14px;padding:10px 16px;border-radius:8px;z-index:9;max-width:min(92vw,640px)}
+footer{font-size:13px;color:var(--mute)}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start!important}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}}
+@media(prefers-reduced-motion:no-preference){.f{transition:width .35s,left .35s}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+
+<div class="note band"><div class="in" id="caption"><b>Synthetic data for a fictional county.</b> Harlow County does not exist. Every record was generated, and every cost rests on the documented assumptions, not on any real agency's costs.</div></div>
+
+<section class="band" id="boot"><div class="in">
+ <p class="kick">Workforce Risk Intelligence · the cost of discipline</p>
+ <h1>The real costing engine, running in your browser</h1>
+ <p class="mute">This page loads Python and the product's own engine into this tab, then costs every disciplinary action in a fictional county's records. Your own files, if you add any, are read here and sent nowhere.</p>
+ <p id="bootmsg">Starting…</p>
+ <div class="track"><div class="fill" id="bootfill"></div></div>
+</div></section>
+
+<div id="app" hidden>
+<div class="band bar-top"><div class="in">
+ <div class="ctl">
+  <div><span class="seg-l">View as</span><span class="seg" id="role"><button data-v="leadership" aria-pressed="true">Leadership</button><button data-v="consultant" aria-pressed="false">Consultant</button></span></div>
+  <div><span class="seg-l">Assumptions</span><span class="seg" id="mode"><button data-v="low" aria-pressed="false">Low</button><button data-v="base" aria-pressed="true">Base</button><button data-v="high" aria-pressed="false">High</button></span></div>
+  <span class="small" id="rolenote"></span>
+ </div>
+ <nav class="tabs" id="tabs">
+  <a href="#overview">Overview</a><a href="#matrix">Cost matrix</a><a href="#patterns">Patterns</a><a href="#interventions">Interventions</a><a href="#assumptions">Assumptions</a><a href="#data">Your data</a>
+ </nav>
+</div></div>
+
+<section class="band" data-tab="overview" hidden><div class="in">
+ <div class="hero">
+  <div>
+   <p class="kick" id="ov-kick">The cost of discipline</p>
+   <h1 id="ov-h"></h1>
+   <p class="mute" id="ov-lede"></p>
+   <div class="figs" id="ov-figs"></div>
+  </div>
+  <div>
+   <h3>Where the money goes, over the whole period</h3>
+   <div class="bars" id="ov-comp"></div>
+   <div class="range">
+    <h3>How far the assumptions could move the yearly cost</h3>
+    <div class="rtrack" id="ov-rtrack"></div>
+    <div class="rlab" id="ov-rlab"></div>
+   </div>
+  </div>
+ </div>
+ <div class="grid2" style="margin-top:40px">
+  <div><h3>Cost per employee per year, by department</h3><div class="bars" id="ov-dept"></div></div>
+  <div><h3>The most expensive combinations</h3><div class="scroll"><table class="t stack" id="ov-top"></table></div></div>
+ </div>
+</div></section>
+
+<section class="band" data-tab="matrix" hidden><div class="in">
+ <h2>Every action, costed, in any two dimensions</h2>
+ <p class="mute">Choose what the rows and columns are. Click a cell for what is inside it. Cells about fewer people than the minimum group are withheld, and the totals still add up.</p>
+ <div class="picker">
+  <label class="f">Rows<select id="mx-rows"></select></label>
+  <label class="f">Columns<select id="mx-cols"></select></label>
+ </div>
+ <div class="scroll" id="mx-wrap"></div>
+ <div class="legend" id="mx-legend"></div>
+ <div id="mx-detail"></div>
+</div></section>
+
+<section class="band" data-tab="patterns" hidden><div class="in">
+ <h2>Where discipline stands out, and where it is rising</h2>
+ <p class="mute" id="pt-note"></p>
+ <div class="chips" id="pt-by"><button data-v="misconduct" aria-pressed="true">By type of misconduct</button><button data-v="overall" aria-pressed="false">All types together</button></div>
+ <h3>Rates that stand out from the same job elsewhere</h3>
+ <div id="pt-hot"></div>
+ <h3 style="margin-top:36px">Rates rising faster than the rest of the organization</h3>
+ <p class="small" id="pt-drift-note"></p>
+ <div id="pt-drift"></div>
+</div></section>
+
+<section class="band" data-tab="interventions" hidden><div class="in">
+ <h2>Would an intervention pay for itself?</h2>
+ <p class="mute">Pick a unit, start from a library figure or enter your own, and see what it would cost against what that unit's discipline costs. The saving is a projection, never part of the cost baseline.</p>
+ <div id="iv-body"></div>
+</div></section>
+
+<section class="band" data-tab="assumptions" hidden><div class="in">
+ <h2>Every figure the costs rest on</h2>
+ <p class="mute" id="as-lede"></p>
+ <div class="picker">
+  <label class="f" style="flex:1 1 260px">Search<input id="as-q" type="search" placeholder="overtime, benefits, academy…"></label>
+  <div class="chips" id="as-status" style="margin:0"></div>
+ </div>
+ <div id="as-actions"></div>
+ <div class="scroll"><table class="t stack" id="as-table"></table></div>
+</div></section>
+
+<section class="band" data-tab="data" hidden><div class="in">
+ <h2>Cost your own organization's discipline</h2>
+ <p class="mute">Add your HR export as CSV files: one for employees, one for disciplinary actions, and if you have them, paid leave, appeals and separations. Map your columns onto the template, check, and load. The files are read by the engine in this tab and never leave your computer. Reloading the page forgets them.</p>
+ <div id="dt-body"></div>
+</div></section>
+
+<footer class="band"><div class="in">
+ <p>Workforce Risk Intelligence. This is the product's own engine, compiled to run in a browser: the same cost components, assumption registry, small-group suppression, pattern detection and intervention appraisal as the licensed software. It leaves out sign-in, saved engagements, the audit log and the PDF and workbook reports. Nothing you do here is saved or sent.</p>
+</div></footer>
+</div>
+
+<div id="busy" hidden>Working…</div>
+<div id="msg" hidden role="status"></div>
+
+<script type="module">
+{
+const WHEELS = __WHEELS__;
+const base = new URL('.', document.baseURI);
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const num = v => Number(v ?? 0);
+const usd = (v, d = 0) => (num(v) < 0 ? '−$' : '$') + Math.abs(num(v)).toLocaleString('en-US', {minimumFractionDigits: d, maximumFractionDigits: d});
+const usdM = v => { const n = Math.abs(num(v)); const s = num(v) < 0 ? '−$' : '$';
+  return n >= 1e6 ? s + (n / 1e6).toFixed(2) + ' million' : n >= 1e3 ? s + Math.round(n / 1e3).toLocaleString('en-US') + 'k' : s + Math.round(n); };
+const usdK = v => { const n = num(v); return Math.abs(n) >= 1e6 ? '$' + (n / 1e6).toFixed(1) + 'M' : '$' + Math.round(n / 1e3) + 'k'; };
+const pct = (v, d = 0) => (num(v) * 100).toFixed(d) + '%';
+const tick = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+const COMP = {C1: 'Processing time', C2: 'Paid administrative leave', C3: 'Overtime to cover the post', 'C3-offset': 'Unpaid suspension wages saved', C4: 'Appeals and grievances', C5: 'Replacing people removed', 'C5-offset': 'Salary saved while the post is vacant'};
+const SECTORS = {public_sector: 'Public sector (government)', private_sector: 'Private sector'};
+const DATE_FORMATS = [['%Y-%m-%d', '2026-03-31'], ['%m/%d/%Y', '03/31/2026'], ['%d/%m/%Y', '31/03/2026'], ['%m/%d/%y', '03/31/26'], ['%m-%d-%Y', '03-31-2026'], ['%d-%b-%Y', '31-Mar-2026']];
+const PER_JOB_FAMILY = ['is_sworn', 'minimum_staffing_role', 'work_schedule', 'turnover_profile'];
+
+let py, demo;
+const S = {role: 'leadership', mode: 'base', tab: 'overview', rows: 'role_family', cols: 'misconduct_category', by: 'misconduct',
+  meta: null, sel: null, asFilter: 'all', iv: null, intake: null};
+
+function call(view, args = {}) { return JSON.parse(demo.call(view, JSON.stringify(args))); }
+function say(text) { const m = $('#msg'); m.textContent = text; m.hidden = false; clearTimeout(say.t); say.t = setTimeout(() => m.hidden = true, 6000); }
+async function busy(fn, label = 'Working…') {
+  $('#busy').textContent = label; $('#busy').hidden = false; await tick();
+  try { return await fn(); } catch (e) { console.error(e); say('Something went wrong: ' + (e.message || e)); } finally { $('#busy').hidden = true; }
+}
+const consultant = () => S.role === 'consultant';
+const lockedNote = what => `<div class="panel"><h3>${what} are for the consultant</h3><p class="mute">Leadership sees totals and flagged units only. Switch "View as" to Consultant to see the record-level working.</p></div>`;
+
+// ---------- boot ----------
+async function fetchBytes(url, onProgress) {
+  const res = await fetch(url); if (!res.ok) throw new Error(url + ': ' + res.status);
+  const total = num(res.headers.get('content-length')); const reader = res.body.getReader();
+  const parts = []; let got = 0;
+  for (;;) { const {done, value} = await reader.read(); if (done) break; parts.push(value); got += value.length; onProgress?.(got, total); }
+  const out = new Uint8Array(got); let at = 0; for (const p of parts) { out.set(p, at); at += p.length; } return out;
+}
+// The host serves text, not archives, so each archive sits beside the page as base64 text
+// (<name>.b64.txt). Pyodide fetches the standard library and the wheels by their own names;
+// this answers those fetches from the text files, decoded here.
+const realFetch = globalThis.fetch.bind(globalThis);
+function unb64(text) { const bin = atob(text.trim()); const out = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i); return out; }
+globalThis.fetch = async (input, init) => {
+  const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+  if (/\.(whl|zip)$/.test(new URL(url, base).pathname)) {
+    const res = await realFetch(url + '.b64.txt', init);
+    if (!res.ok) return res;
+    return new Response(unb64(await res.text()), {status: 200, headers: {'content-type': 'application/octet-stream'}});
+  }
+  return realFetch(input, init);
+};
+async function boot() {
+  const step = (t, f) => { $('#bootmsg').textContent = t; $('#bootfill').style.width = f + '%'; };
+  try {
+    step('Starting Python in this tab (about 13 MB, the first time)…', 8);
+    const {loadPyodide} = await import(new URL('py/pyodide.mjs', base).href);
+    py = await loadPyodide({indexURL: new URL('py/', base).href});
+    step('Installing the engine\u2019s two libraries…', 45);
+    await py.loadPackage(WHEELS.map(w => new URL('wheels/' + w, base).href), {messageCallback: () => {}});
+    step('Fetching the engine and the county\u2019s records…', 60);
+    const text = new TextDecoder().decode(await fetchBytes(new URL('wri.zip.b64.txt', base).href, (g, t) => step(`Fetching the engine and the county\u2019s records… ${(g / 1e6).toFixed(1)}${t ? ' of ' + (t / 1e6).toFixed(1) : ''} MB`, 60 + (t ? 15 * g / t : 0))));
+    const zip = unb64(text);
+    py.unpackArchive(zip, 'zip', {extractDir: '/'});
+    step('Costing every disciplinary action…', 80); await tick();
+    py.runPython("import sys\nsys.path[:0] = ['/wri/src', '/wri/demo', '/site']\nimport bridge\ndemo = bridge.Demo()");
+    demo = py.globals.get('demo');
+    step('Ready', 100);
+    S.meta = call('meta', {role: S.role});
+    $('#boot').hidden = true; $('#app').hidden = false;
+    route();
+  } catch (e) {
+    console.error(e);
+    $('#bootmsg').innerHTML = '<b>The engine could not start in this browser.</b> ' + esc(e.message || e) + '. It needs a recent Chrome, Edge, Safari or Firefox with WebAssembly turned on.';
+  }
+}
+
+// ---------- shell ----------
+function header() {
+  const m = S.meta;
+  $('#caption').innerHTML = m.synthetic
+    ? '<b>Synthetic data for a fictional county.</b> ' + esc(m.agency) + ' does not exist. Every record was generated, and every cost rests on the documented assumptions, not on any real agency\u2019s costs.'
+    : '<b>Your own files, read in this tab.</b> ' + esc(m.caption);
+  $('#rolenote').textContent = consultant() ? 'Sees records, the working behind each flag, and can change assumptions.' : 'Sees totals and flagged units only, with small groups withheld.';
+  for (const [id, v] of [['#role', S.role], ['#mode', S.mode]]) for (const b of $$(id + ' button')) b.setAttribute('aria-pressed', b.dataset.v === v);
+  for (const a of $$('#tabs a')) a.toggleAttribute('aria-current', a.getAttribute('href') === '#' + S.tab), a.getAttribute('href') === '#' + S.tab && a.setAttribute('aria-current', 'page');
+}
+const TABS = {overview: rOverview, matrix: rMatrix, patterns: rPatterns, interventions: rInterventions, assumptions: rAssumptions, data: rData};
+function route() {
+  const t = location.hash.slice(1); S.tab = TABS[t] ? t : 'overview';
+  for (const s of $$('[data-tab]')) s.hidden = s.dataset.tab !== S.tab;
+  render();
+}
+function render() { header(); return busy(() => TABS[S.tab]()); }
+window.addEventListener('hashchange', () => { if (demo) route(); });
+$('#role').addEventListener('click', e => { const v = e.target.dataset?.v; if (v && v !== S.role) { S.role = v; S.sel = null; S.meta = call('meta', {role: v}); render(); } });
+$('#mode').addEventListener('click', e => { const v = e.target.dataset?.v; if (v && v !== S.mode) { S.mode = v; render(); } });
+
+function bars(rows, {fmt = usd} = {}) {
+  const max = Math.max(...rows.map(r => Math.abs(num(r.v))), 1);
+  return rows.map(r => `<div class="bar"><span>${esc(r.label)}</span><span class="t"><span class="f ${num(r.v) < 0 ? 'o' : r.hot ? 'r' : ''}" style="left:0;width:${(100 * Math.abs(num(r.v)) / max).toFixed(1)}%"></span></span><span class="v">${r.text ?? esc(fmt(r.v))}</span></div>`).join('');
+}
+
+// ---------- overview ----------
+function rOverview() {
+  const s = call('summary', {role: S.role, mode: S.mode});
+  const lo = call('summary', {role: S.role, mode: 'low'}), hi = call('summary', {role: S.role, mode: 'high'});
+  const m = S.meta;
+  $('#ov-kick').textContent = `${m.agency} · ${S.mode === 'base' ? 'base' : S.mode} assumptions`;
+  $('#ov-h').textContent = `Discipline costs ${m.agency} ${usdM(s.annual_net)} a year`;
+  $('#ov-lede').textContent = `The net cost of ${s.actions_costed.toLocaleString()} disciplinary actions over ${num(s.window_years).toFixed(1)} years to ${s.as_of}: the hours to process them, paid leave, overtime to cover posts, appeals, and replacing the people removed. Every dollar traces to a formula and a figure on the Assumptions tab.`;
+  $('#ov-figs').innerHTML = [
+    [usdM(s.total_net), `net, over ${num(s.window_years).toFixed(1)} years`],
+    [usd(s.net_per_fte_per_year), 'per employee per year'],
+    [s.actions_costed.toLocaleString(), `actions costed${s.actions_excluded ? `, ${s.actions_excluded} set aside for data problems` : ''}`],
+    [pct(s.turnover_share), 'of the gross cost is replacing people removed'],
+  ].map(([b, t]) => `<div class="fig"><b>${esc(b)}</b><span>${esc(t)}</span></div>`).join('');
+  const comp = Object.entries(s.component_totals).map(([k, v]) => ({label: COMP[k] || k, v, hot: k === 'C5'}));
+  $('#ov-comp').innerHTML = bars(comp) + `<div class="bar" style="border-top:1px solid var(--rule);padding-top:10px;font-weight:600"><span>Net cost</span><span></span><span class="v">${usd(s.total_net)}</span></div>`;
+  const a = num(lo.annual_net), b = num(s.annual_net), c = num(hi.annual_net), top = Math.max(a, b, c) * 1.08 || 1;
+  const baseYear = num(call('summary', {role: S.role, mode: 'base'}).annual_net);
+  $('#ov-rtrack').innerHTML = `<div class="rspan" style="left:${100 * Math.min(a, c) / top}%;width:${100 * Math.abs(c - a) / top}%"></div><div class="rmark" style="left:${100 * baseYear / top}%" title="base"></div>`;
+  $('#ov-rlab').innerHTML = `<span>Low ${usdM(a)}</span><span><b style="color:var(--rose)">Base ${usdM(baseYear)}</b></span><span>High ${usdM(c)} a year</span>`;
+  $('#ov-dept').innerHTML = bars(s.department_cost_per_fte_per_year.map((d, i) => d.suppressed || d.net_per_fte_per_year == null
+    ? {label: d.department, v: 0, text: 'withheld'} : {label: d.department, v: d.net_per_fte_per_year, hot: i === 0, text: usd(d.net_per_fte_per_year)}));
+  $('#ov-top').innerHTML = '<thead><tr><th>Employee type</th><th>Misconduct</th><th class="n">Actions</th><th class="n">Net cost</th><th class="n">Per action</th></tr></thead><tbody>'
+    + s.top_cells.slice(0, 8).map(c => `<tr><td>${esc(c.row_label)}</td><td>${esc(c.col_label)}</td><td class="n">${c.action_count}</td><td class="n">${usd(c.net)}</td><td class="n">${usd(c.cost_per_action)}</td></tr>`).join('') + '</tbody>';
+}
+
+// ---------- matrix ----------
+function rMatrix() {
+  const dims = S.meta.dimensions;
+  for (const [id, v] of [['#mx-rows', S.rows], ['#mx-cols', S.cols]]) $(id).innerHTML = Object.entries(dims).map(([k, l]) => `<option value="${esc(k)}"${k === v ? ' selected' : ''}>${esc(l)}</option>`).join('');
+  const m = call('matrix', {role: S.role, rows: S.rows, cols: S.cols, mode: S.mode});
+  if (m.error) { $('#mx-wrap').innerHTML = `<p class="warn">${esc(m.error)}</p>`; return; }
+  const cells = new Map(m.cells.map(c => [c.row + '\u0000' + c.col, c]));
+  const max = Math.max(...m.cells.filter(c => !c.suppressed).map(c => num(c.net)), 1);
+  const tot = (list, key) => { const t = list.find(x => x.key === key); return !t || t.suppressed ? '·' : usdK(t.net); };
+  $('#mx-wrap').innerHTML = `<table class="mx"><thead><tr><th></th>${m.cols.map(c => `<th class="c"><span>${esc(c.label)}</span></th>`).join('')}<th class="c"><span>All</span></th></tr></thead><tbody>`
+    + m.rows.map(r => `<tr><th>${esc(r.label)}</th>${m.cols.map(c => {
+      const x = cells.get(r.key + '\u0000' + c.key);
+      const sel = S.sel && S.sel.row === r.key && S.sel.col === c.key ? ' sel' : '';
+      if (!x) return '<td></td>';
+      if (x.suppressed) return `<td class="sup${sel}"><button data-r="${esc(r.key)}" data-c="${esc(c.key)}" aria-label="${esc(r.label)}, ${esc(c.label)}: withheld"></button></td>`;
+      const a = 0.12 + 0.88 * num(x.net) / max;
+      return `<td class="${sel.trim()}" style="background:rgba(255,143,163,${a.toFixed(2)});color:${a > .55 ? '#1a0f1f' : '#fff'}"><button data-r="${esc(r.key)}" data-c="${esc(c.key)}" aria-label="${esc(r.label)}, ${esc(c.label)}: ${usd(x.net)}">${usdK(x.net)}</button></td>`;
+    }).join('')}<td class="tot">${tot(m.row_totals, r.key)}</td></tr>`).join('')
+    + `<tr><th>All</th>${m.cols.map(c => `<td class="tot">${tot(m.col_totals, c.key)}</td>`).join('')}<td class="tot">${m.totals.withheld ? '·' : usdK(m.totals.net)}</td></tr></tbody></table>`;
+  const sp = m.suppression;
+  $('#mx-legend').innerHTML = `<span><span class="sw" style="background:var(--rose)"></span>net cost of the actions in the cell</span><span><span class="sw" style="background:repeating-linear-gradient(135deg,var(--dusk) 0 3px,transparent 3px 6px)"></span>withheld: fewer than ${sp.min_cell_size} people</span><span>${sp.suppressed_cells} cells withheld, together ${usd(sp.other_suppressed_net)}; the totals still add up</span>`;
+  if (S.sel) showCell(m, S.sel.row, S.sel.col); else $('#mx-detail').innerHTML = '';
+  $('#mx-wrap').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.sel = {row: b.dataset.r, col: b.dataset.c}; busy(() => rMatrix()); };
+}
+$('#mx-rows').addEventListener('change', e => { S.rows = e.target.value; S.sel = null; busy(rMatrix); });
+$('#mx-cols').addEventListener('change', e => { S.cols = e.target.value; S.sel = null; busy(rMatrix); });
+function showCell(m, row, col) {
+  const x = m.cells.find(c => c.row === row && c.col === col); if (!x) return;
+  const rl = m.rows.find(r => r.key === row)?.label, cl = m.cols.find(c => c.key === col)?.label;
+  let h = `<div class="panel"><p class="kick">${esc(m.row_dimension_label)}: ${esc(rl)} · ${esc(m.col_dimension_label)}: ${esc(cl)}</p>`;
+  if (x.suppressed) { $('#mx-detail').innerHTML = h + `<h3>Withheld</h3><p class="mute">This cell is about fewer than ${m.suppression.min_cell_size} people, so its figures could point to someone. Its cost is counted in the totals.</p></div>`; return; }
+  h += `<div class="figs" style="margin-top:6px">${[[usd(x.net), 'net cost'], [x.action_count, 'actions'], [x.employee_count, 'people'], [usd(x.cost_per_action), 'per action'], [usd(x.cost_per_100_fte), 'per 100 employees']].map(([b, t]) => `<div class="fig"><b>${esc(b)}</b><span>${t}</span></div>`).join('')}</div>`;
+  h += `<h3 style="margin-top:18px">What it is made of</h3><div class="bars">${bars(Object.entries(x.component_mix).map(([k, v]) => ({label: COMP[k] || k, v})))}</div>`;
+  if (!consultant()) { $('#mx-detail').innerHTML = h + '<p class="small" style="margin-top:14px">The actions behind the cell are for the consultant: switch "View as" to see each one and its formulas.</p></div>'; return; }
+  const acts = call('actions', {role: S.role, mode: S.mode, filters: {[m.row_dimension]: [row], [m.col_dimension]: [col]}});
+  h += `<h3 style="margin-top:18px">The ${acts.count} actions, most expensive first</h3><div class="scroll"><table class="t stack"><thead><tr><th>Action</th><th>Employee</th><th>Action type</th><th>Decided</th><th class="n">Net cost</th></tr></thead><tbody>`
+    + acts.actions.map(a => `<tr><td><button class="link" data-a="${esc(a.action_id)}">${esc(a.action_id)}</button>${a.cost_incomplete ? '<span class="tag y">incomplete</span>' : ''}</td><td>${esc(a.employee)}</td><td>${esc(a.action_type_label)}</td><td>${esc(a.decision_date)}</td><td class="n">${usd(a.net)}</td></tr>`).join('') + '</tbody></table></div><div id="mx-action"></div></div>';
+  $('#mx-detail').innerHTML = h;
+  $('#mx-detail').onclick = e => { const b = e.target.closest('[data-a]'); if (b) busy(() => showAction(b.dataset.a)); };
+}
+function showAction(id) {
+  const a = call('action', {role: S.role, action_id: id, mode: S.mode});
+  if (a.error) { $('#mx-action').innerHTML = `<p class="warn">${esc(a.error)}</p>`; return; }
+  $('#mx-action').innerHTML = `<div class="panel" style="background:var(--deep)"><p class="kick">Action ${esc(a.action_id)} · ${esc(a.dimensions.action_type_label)} · ${esc(a.dimensions.misconduct_category_label)} · decided ${esc(a.dimensions.decision_date)}</p>
+   <h3>Every dollar of ${usd(a.net, 2)}, with its formula</h3><div class="scroll"><table class="t stack"><thead><tr><th>Component</th><th>How it was worked out</th><th class="n">Amount</th></tr></thead><tbody>`
+    + a.line_items.map(i => `<tr><td>${esc(COMP[i.component] || i.component)}</td><td>${esc(i.formula)}<br><small>${i.assumption_ids.map(esc).join(', ')}</small></td><td class="n">${usd(i.amount, 2)}</td></tr>`).join('')
+    + `<tr><td><b>Net</b></td><td></td><td class="n"><b>${usd(a.net, 2)}</b></td></tr></tbody></table></div>
+   <details style="margin-top:10px"><summary>The ${a.assumptions_used.length} figures it used</summary><table class="t stack"><thead><tr><th>Figure</th><th class="n">Value</th><th>Status</th></tr></thead><tbody>${a.assumptions_used.map(x => `<tr><td><code>${esc(x.id)}</code></td><td class="n">${esc(x.effective_value)} ${esc(x.unit)}</td><td>${statusTag(x.status)}</td></tr>`).join('')}</tbody></table></details></div>`;
+  $('#mx-action').scrollIntoView({block: 'nearest'});
+}
+function statusTag(s) { return s === 'confirmed' ? '<span class="tag g">confirmed</span>' : s === 'researched' ? '<span class="tag y">researched</span>' : `<span class="tag r">${esc(s)}</span>`; }
+
+// ---------- patterns ----------
+function finding(f, kind) {
+  const title = (f.topic_label ? f.topic_label + ' · ' : '') + `${f.row_label} at ${f.col_label}`;
+  const ratio = f.ratio != null ? num(f.ratio).toFixed(1) + '×' : '';
+  const facts = [f.actions != null && `${f.actions} actions`, f.people != null && `${f.people} people`, f.net != null && `${usd(f.net)} in the cost baseline`].filter(Boolean).join(' · ');
+  return `<div class="card"><p class="kick" style="margin:0">${kind}</p><h3 style="margin:0">${esc(title)}</h3>
+   ${ratio ? `<div class="big">${ratio}</div><p class="small" style="margin:0">${kind === 'Rising' ? 'the rise, against the rise elsewhere' : 'the rate of the same job elsewhere'}</p>` : ''}
+   <p>${esc(facts)}</p>
+   ${f.estimated_excess_cost != null ? `<p>About <b style="color:var(--rose)">${usd(f.estimated_excess_cost)}</b> more than the comparison rate would cost<span class="tag r">estimate</span></p>` : ''}
+   ${f.comparison_withheld ? '<p class="small">The comparison group is too small to show; its figures are withheld.</p>' : ''}
+   ${f.explanation ? `<details><summary>The working</summary><p class="small" style="margin-top:6px">${esc(f.explanation)}</p>${f.formula ? `<p class="small">${esc(f.formula)}</p>` : ''}</details>` : ''}
+   ${consultant() && f.row && f.col && kind !== 'Rising' ? `<button class="btn" data-iv='${esc(JSON.stringify({role_family: f.row, work_location: f.col, misconduct_category: f.topic || '', people: f.people}))}'>Price an intervention here</button>` : ''}</div>`;
+}
+function patternBlock(r, kind) {
+  if (r.error) return `<p class="warn">${esc(r.error)}</p>`;
+  const flagged = Array.isArray(r.flagged) ? r.flagged : [];
+  let h = flagged.length ? `<div class="cards">${flagged.map(f => finding(f, kind === 'hot' ? 'Stands out' : 'Rising')).join('')}</div>`
+    : `<div class="ok">No unit ${kind === 'hot' ? 'stands out' : 'is rising faster than the rest'} across the ${r.comparisons} comparisons made${S.by === 'misconduct' ? ' for each type of misconduct' : ''}.</div>`;
+  if (r.withheld) h += `<p class="small" style="margin-top:10px">${r.withheld} flagged unit${r.withheld > 1 ? 's are' : ' is'} withheld because ${r.withheld > 1 ? 'they cover' : 'it covers'} fewer than ${r.min_people} people.</p>`;
+  if (r.settings?.unreviewed?.length) h += `<p class="warn">These thresholds are not yet reviewed: ${r.settings.unreviewed.map(esc).join(', ')}.</p>`;
+  if (consultant() && Array.isArray(r.not_flagged)) {
+    const nf = [...r.not_flagged].sort((a, b) => num(b.ratio) - num(a.ratio));
+    h += `<details style="margin-top:12px"><summary>${nf.length} units assessed and not flagged${Array.isArray(r.not_assessed) ? `, ${r.not_assessed.length} too small to assess` : ''} (record-level roles only)</summary><div class="scroll"><table class="t stack"><thead><tr><th>Unit</th><th class="n">Actions</th><th class="n">People</th><th class="n">Ratio</th><th class="n">Adjusted chance</th></tr></thead><tbody>${nf.slice(0, 60).map(f => `<tr><td>${esc((f.topic_label ? f.topic_label + ' · ' : '') + f.row_label + ' at ' + f.col_label)}</td><td class="n">${f.actions ?? ''}</td><td class="n">${f.people ?? ''}</td><td class="n">${f.ratio != null ? num(f.ratio).toFixed(2) : ''}</td><td class="n">${f.q_value != null ? num(f.q_value).toFixed(3) : ''}</td></tr>`).join('')}</tbody></table></div>${nf.length > 60 ? '<p class="small">The 60 highest ratios are shown.</p>' : ''}</details>`;
+  }
+  return h;
+}
+function rPatterns() {
+  for (const b of $$('#pt-by button')) b.setAttribute('aria-pressed', b.dataset.v === S.by);
+  const h = call('hotspots', {role: S.role, by: S.by, mode: S.mode}), d = call('drift', {role: S.role, by: S.by, mode: S.mode});
+  $('#pt-note').textContent = h.note || '';
+  $('#pt-drift-note').textContent = d.earlier_start ? `The earlier half, ${d.earlier_start} to ${d.earlier_end}, against the later half, ${d.later_start} to ${d.later_end}.` : '';
+  $('#pt-hot').innerHTML = patternBlock(h, 'hot');
+  $('#pt-drift').innerHTML = patternBlock(d, 'drift');
+}
+$('#pt-by').addEventListener('click', e => { const v = e.target.dataset?.v; if (v) { S.by = v; busy(rPatterns); } });
+document.addEventListener('click', e => { const b = e.target.closest('[data-iv]'); if (!b) return; const u = JSON.parse(b.dataset.iv);
+  S.iv = {...ivDefaults(), role_family: u.role_family, work_location: u.work_location, misconduct_category: u.misconduct_category, people_covered: u.people || 20}; location.hash = '#interventions'; });
+
+// ---------- interventions ----------
+function ivDefaults() { return {role_family: '', work_location: '', misconduct_category: '', name: 'Your intervention', library_id: '', one_time_cost: 0, one_time_cost_per_person: 0, annual_cost_per_person: 0, people_covered: 20, other_annual_cost: 0, years: 3, reduction_low: 5, reduction_expected: 10, reduction_high: 20, basis: '', targets: []}; }
+let IV = null;
+function rInterventions() {
+  if (!consultant()) { $('#iv-body').innerHTML = lockedNote('Appraisals'); return; }
+  const units = call('matrix', {role: S.role, rows: 'role_family', cols: 'work_location', mode: S.mode});
+  const lib = call('library', {role: S.role});
+  IV = {units, lib};
+  if (!S.iv) {
+    S.iv = ivDefaults();
+    const h = call('hotspots', {role: S.role, by: 'misconduct', mode: S.mode}).flagged?.[0];
+    if (h) Object.assign(S.iv, {role_family: h.row, work_location: h.col, misconduct_category: h.topic, people_covered: h.people});
+    else { const c = units.cells.find(x => !x.suppressed) || units.cells[0]; Object.assign(S.iv, {role_family: c.row, work_location: c.col}); }
+  }
+  const v = S.iv, opt = (list, cur) => list.map(([k, l]) => `<option value="${esc(k)}"${k === cur ? ' selected' : ''}>${esc(l)}</option>`).join('');
+  const num_ = (k, label, hint = '', step = 'any') => `<label class="f">${label}${hint ? ` <small>${hint}</small>` : ''}<input id="iv-${k}" data-k="${k}" type="number" min="0" step="${step}" value="${esc(v[k])}" inputmode="decimal"></label>`;
+  $('#iv-body').innerHTML = `<div class="grid2"><div>
+   <h3>1. The unit</h3><div class="fields">
+    <label class="f">Employee type<select id="iv-role_family" data-k="role_family">${opt(units.rows.map(r => [r.key, r.label]), v.role_family)}</select></label>
+    <label class="f">Work location<select id="iv-work_location" data-k="work_location">${opt(units.cols.map(c => [c.key, c.label]), v.work_location)}</select></label>
+    <label class="f">Type of misconduct<select id="iv-misconduct_category" data-k="misconduct_category">${opt([['', 'Every type together'], ...lib.misconduct_types.map(t => [t.id, t.label])], v.misconduct_category)}</select></label>
+   </div>
+   <h3 style="margin-top:22px">2. Start from the library, or enter your own</h3>
+   <div class="chips" id="iv-lib">${lib.entries.map(e => `<button data-lib="${esc(e.id)}" aria-pressed="${e.id === v.library_id}">${esc(e.label)}</button>`).join('')}</div>
+   <p class="small" id="iv-libnote"></p>
+   <div class="fields">
+    <label class="f" style="grid-column:1/-1">Name<input id="iv-name" data-k="name" value="${esc(v.name)}"></label>
+    ${num_('people_covered', 'People covered', '', '1')}${num_('years', 'Years', '', '1')}
+    ${num_('one_time_cost', 'One-time cost', '$ in total')}${num_('one_time_cost_per_person', 'One-time cost', '$ per person')}
+    ${num_('annual_cost_per_person', 'Yearly cost', '$ per person')}${num_('other_annual_cost', 'Other yearly cost', '$')}
+   </div>
+   <h3 style="margin-top:22px">3. How much discipline it would prevent <small>your judgement, as a %</small></h3>
+   <div class="fields">${num_('reduction_low', 'Low')}${num_('reduction_expected', 'Expected')}${num_('reduction_high', 'High')}
+    <label class="f" style="grid-column:1/-1">The basis for it<input id="iv-basis" data-k="basis" value="${esc(v.basis)}" placeholder="a study, a pilot, a vendor's figure"></label></div>
+   <h3 style="margin-top:18px">Aimed at <small>leave all clear for every type</small></h3>
+   <div class="checks" id="iv-targets">${lib.misconduct_types.map(t => `<label><input type="checkbox" value="${esc(t.id)}"${v.targets.includes(t.id) ? ' checked' : ''}>${esc(t.label)}</label>`).join('')}</div>
+  </div><div id="iv-out" aria-live="polite"></div></div>`;
+  const body = $('#iv-body');
+  body.oninput = e => { const k = e.target.dataset?.k; if (k) { S.iv[k] = e.target.value; } else if (e.target.closest('#iv-targets')) { S.iv.targets = $$('#iv-targets input:checked').map(x => x.value); } clearTimeout(IV.t); IV.t = setTimeout(appraise, 250); };
+  body.onchange = body.oninput;
+  $('#iv-lib').onclick = e => { const id = e.target.dataset?.lib; if (!id) return; const en = lib.entries.find(x => x.id === id);
+    Object.assign(S.iv, {library_id: id, name: en.label, one_time_cost_per_person: num(en.one_time_cost_per_person), annual_cost_per_person: num(en.annual_cost_per_person),
+      reduction_low: +(num(en.reduction_low) * 100).toFixed(2), reduction_expected: +(num(en.reduction_expected) * 100).toFixed(2), reduction_high: +(num(en.reduction_high) * 100).toFixed(2),
+      basis: 'Library: ' + en.evidence, targets: [...en.aims_at]});
+    rInterventions(); };
+  appraise();
+}
+function appraise() {
+  const v = S.iv, en = IV.lib.entries.find(x => x.id === v.library_id);
+  $('#iv-libnote').textContent = en ? `${en.description} Its evidence measured ${en.evidence}.` : 'No library figure in use.';
+  const args = {role: S.role, mode: S.mode, ...v, reduction_low: num(v.reduction_low) / 100, reduction_expected: num(v.reduction_expected) / 100, reduction_high: num(v.reduction_high) / 100};
+  const r = call('appraise', args);
+  for (const i of $$('#iv-body input')) i.classList.remove('ph', 'rs');
+  if (r.error) { $('#iv-out').innerHTML = `<div class="warn"><b>Cannot appraise yet.</b> ${esc(r.error)}</div>`; return; }
+  const lf = r.intervention.library_fields || [];
+  if (en) for (const f of lf) { const ids = f === 'reduction' ? ['reduction_low', 'reduction_expected', 'reduction_high'] : [f];
+    const cls = en.placeholder_fields.includes(f) ? 'ph' : en.researched_fields.includes(f) ? 'rs' : ''; if (cls) for (const id of ids) $('#iv-' + id)?.classList.add(cls); }
+  const sc = r.scenarios, max = Math.max(...sc.map(s => Math.abs(num(s.net_saving))), 1);
+  $('#iv-out').innerHTML = `<div class="panel" style="margin-top:0">
+   <p class="kick">${esc(r.unit.name)}</p>
+   <div class="figs" style="margin-top:0">
+    <div class="fig"><b>${usd(r.aimed_at.annual_net)}</b><span>a year: what ${esc(r.aimed_at.label || 'its discipline')} cost here, from the baseline</span></div>
+    <div class="fig"><b>${usd(r.intervention.total_cost)}</b><span>what the intervention costs over ${r.intervention.years} years<span class="tag r">estimate</span></span></div>
+   </div>
+   <p class="small" style="margin-top:8px">${esc(r.unit.formula)}<br>${esc(r.intervention.cost_formula)}</p>
+   <h3 style="margin-top:16px">Net saving over ${r.intervention.years} years<span class="tag r">projection</span></h3>
+   <div class="bars">${sc.map(s => { const w = 50 * Math.abs(num(s.net_saving)) / max; const l = num(s.net_saving) < 0 ? 50 - w : 50;
+     return `<div class="bar"><span>${esc(s.label)} · ${pct(s.reduction, 1)} prevented</span><span class="t"><span class="zero" style="left:50%"></span><span class="f ${num(s.net_saving) < 0 ? 'r' : ''}" style="left:${l}%;width:${w}%"></span></span><span class="v">${usd(s.net_saving)}</span></div>`; }).join('')}</div>
+   ${r.break_even != null ? `<h3 style="margin-top:20px">To pay for itself it must prevent</h3><div class="be">${pct(r.break_even, 1)}</div><p class="small" style="margin-top:6px">${esc(r.break_even_note)}</p>` : ''}
+   ${r.placeholder_note ? `<div class="warn"><b>Not this client's own figures.</b> ${esc(r.placeholder_note)}</div>` : ''}
+   <details style="margin-top:12px"><summary>What this assumes</summary><ul class="small">${r.assumes.map(a => `<li>${esc(a)}</li>`).join('')}</ul><p class="small">${esc(r.note)}</p></details>
+   <p class="legend"><span><span class="sw" style="background:var(--rosesoft);border:1.5px solid var(--rose)"></span>placeholder figure</span><span><span class="sw" style="border:1.5px solid #e6c36a"></span>researched, awaiting review</span></p>
+  </div>`;
+}
+
+// ---------- assumptions ----------
+let AS = null;
+function rAssumptions() {
+  AS = call('assumptions', {role: S.role, mode: S.mode});
+  const counts = {}; for (const a of AS.assumptions) counts[a.status] = (counts[a.status] || 0) + 1;
+  $('#as-lede').textContent = `${AS.count} figures, each with its source, its range and its review status. The Low and High buttons above use each figure's range. ${AS.editable ? 'As the consultant you can put in your own value for any of them: every page then recomputes from it. The registry itself is not changed, and a reload forgets your values.' : 'Switch to Consultant to put in your own values.'}`;
+  $('#as-status').innerHTML = [['all', `All ${AS.count}`], ...Object.entries(counts).map(([k, n]) => [k, `${k} ${n}`])].map(([k, l]) => `<button data-s="${esc(k)}" aria-pressed="${k === S.asFilter}">${esc(l)}</button>`).join('');
+  $('#as-actions').innerHTML = AS.editable ? `<div class="picker"><button class="btn p" id="as-apply">Recompute with my values</button><button class="btn" id="as-clear"${AS.override_count ? '' : ' disabled'}>Back to the registry values</button><span class="small">${AS.override_count ? AS.override_count + ' of your values in use' : 'Change any value, then recompute.'}</span></div>` : '';
+  drawAssumptions();
+}
+function drawAssumptions() {
+  const q = $('#as-q').value.trim().toLowerCase();
+  const list = AS.assumptions.filter(a => (S.asFilter === 'all' || a.status === S.asFilter) && (!q || (a.id + ' ' + a.source + ' ' + (a.notes || '')).toLowerCase().includes(q)));
+  $('#as-table').innerHTML = `<thead><tr><th>Figure</th><th class="n">${AS.editable ? 'Value in use' : 'Value'}</th><th class="n">Range</th><th>Unit</th><th>Status</th></tr></thead><tbody>`
+    + list.slice(0, 150).map(a => `<tr><td><code>${esc(a.id)}</code>${a.overridden ? '<span class="tag r">yours</span>' : ''}<details><summary class="small">Source</summary><p class="small">${esc(a.source)}</p>${a.notes ? `<p class="small">${esc(a.notes)}</p>` : ''}</details></td>
+     <td class="n">${AS.editable ? `<input style="width:9em;text-align:right" data-id="${esc(a.id)}" data-orig="${esc(a.value)}" value="${esc(a.effective_value)}" inputmode="decimal" aria-label="${esc(a.id)}">` : esc(a.effective_value)}</td>
+     <td class="n">${a.low != null ? esc(a.low) + '–' + esc(a.high) : ''}</td><td>${esc(a.unit)}</td><td>${statusTag(a.status)}</td></tr>`).join('') + '</tbody>';
+  if (list.length > 150) $('#as-table').insertAdjacentHTML('beforeend', `<tr><td colspan="5" class="small">${list.length - 150} more: narrow the search.</td></tr>`);
+}
+$('#as-q').addEventListener('input', () => AS && drawAssumptions());
+$('#as-status').addEventListener('click', e => { const s = e.target.dataset?.s; if (s) { S.asFilter = s; for (const b of $$('#as-status button')) b.setAttribute('aria-pressed', b.dataset.s === s); drawAssumptions(); } });
+$('#as-actions').addEventListener('click', e => {
+  if (e.target.id === 'as-clear') return busy(() => { call('set_overrides', {role: S.role, overrides: {}}); rAssumptions(); say('Back to the registry values.'); });
+  if (e.target.id !== 'as-apply') return;
+  const keep = {}; for (const a of AS.assumptions) if (a.overridden) keep[a.id] = a.effective_value;
+  for (const i of $$('#as-table input[data-id]')) { const v = i.value.trim(); if (v === i.dataset.orig) delete keep[i.dataset.id]; else if (v !== '') keep[i.dataset.id] = v; }
+  busy(() => { const r = call('set_overrides', {role: S.role, overrides: keep});
+    if (r.error) return say(r.error);
+    rAssumptions(); say(`Net cost over the period: ${usd(r.net_before)} before, ${usd(r.net_after)} now. Every page uses your values.`); });
+});
+
+// ---------- your data ----------
+function rData() {
+  const m = S.meta, I = S.intake;
+  let h = m.synthetic ? '' : `<div class="ok"><b>${esc(m.agency)}</b> is loaded from your files: ${m.counts.employees.toLocaleString()} employees, ${m.counts.actions_costed.toLocaleString()} actions costed. <button class="btn" id="dt-reset" style="margin-left:10px">Back to Harlow County</button></div>`;
+  h += `<div class="step"><h3>1. Your files</h3>
+   <label class="drop" id="dt-drop"><b>Drop CSV files here, or choose them</b><input type="file" id="dt-file" accept=".csv,text/csv" multiple><span class="small">Read in this tab only. Nothing is uploaded.</span></label>
+   <p style="margin-top:12px">No export to hand? <button class="btn" id="dt-sample">Try it with Harlow County's raw HR export</button> <span class="small">five files in the county's own codes and column names, to map as a client's would be</span></p>
+   ${I ? `<div class="scroll"><table class="t stack"><thead><tr><th>File</th><th class="n">Rows</th><th>Columns</th></tr></thead><tbody>${Object.entries(I.files).map(([f, x]) => `<tr><td><code>${esc(f)}</code></td><td class="n">${x.rows.toLocaleString()}</td><td class="small">${x.columns.map(esc).join(', ')}</td></tr>`).join('')}</tbody></table></div>` : ''}
+   <details style="margin-top:12px"><summary>What the files need to hold</summary><div id="dt-spec"></div></details></div>`;
+  if (I) h += mappingSteps(I);
+  $('#dt-body').innerHTML = h;
+  if (!rData.spec) rData.spec = call('template');
+  $('#dt-spec').innerHTML = rData.spec.tables.map(t => `<p style="margin-top:12px"><b>${esc(t.name)}</b>${t.required ? '' : ' <small>optional</small>'} · ${esc(t.description)}</p><p class="small">Needed: ${t.fields.filter(f => f.required).map(f => esc(f.name)).join(', ')}. Also read: ${t.fields.filter(f => !f.required).map(f => esc(f.name)).join(', ')}.</p>`).join('') + `<p class="small">Dates ${esc(rData.spec.date_format)}. Yes/no fields ${esc(rData.spec.yes_no)}.</p>`;
+}
+function mappingSteps(I) {
+  const mp = I.mapping, files = Object.keys(I.files), spec = rData.spec || (rData.spec = call('template'));
+  const sug = I.suggestion;
+  let h = `<div class="step"><h3>2. About the export</h3><div class="fields">
+   <label class="f">Organization's name<input id="dt-client" value="${esc(I.client)}"></label>
+   <label class="f">Cost model<select id="dt-sector">${S.meta.sectors.map(s => `<option value="${esc(s)}"${s === I.sector ? ' selected' : ''}>${esc(SECTORS[s] || s)}</option>`).join('')}</select></label>
+   <label class="f">How dates are written<select id="dt-date">${DATE_FORMATS.map(([f, ex]) => `<option value="${esc(f)}"${f === mp.date_format ? ' selected' : ''}>${ex}</option>`).join('')}</select></label>
+  </div>${sug.date_format?.ambiguous ? `<p class="warn">${esc(sug.date_format.note || 'The dates could be read either way round: check the format.')}</p>` : ''}</div>`;
+  h += `<div class="step"><h3>3. Which column holds each field</h3><p class="small">Suggested from your column names: check each one. A field your export does not hold can be given one value for everyone. Required fields are marked.</p>`;
+  for (const t of spec.tables) {
+    const tm = mp.tables[t.name];
+    h += `<h3 style="margin-top:20px">${esc(t.name)}${t.required ? '' : ' <small>optional</small>'}</h3><label class="f" style="max-width:420px">From file<select data-tfile="${esc(t.name)}"><option value="">(not supplied)</option>${files.map(f => `<option${tm?.file === f ? ' selected' : ''}>${esc(f)}</option>`).join('')}</select></label>`;
+    if (!tm) continue;
+    const cols = I.files[tm.file]?.columns || [];
+    h += `<div class="scroll"><table class="t stack map" style="margin-top:8px"><thead><tr><th>Field</th><th>Your column</th><th>Or the same for everyone</th></tr></thead><tbody>${t.fields.map(f => {
+      const col = tm.columns?.[f.name] || '', con = tm.constants?.[f.name] ?? '';
+      const missing = f.required && !col && con === '';
+      const fixed = f.choices.length ? `<select data-con="${esc(t.name)}|${esc(f.name)}"><option value=""></option>${f.choices.map(c => `<option${c === con ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>`
+        : `<input data-con="${esc(t.name)}|${esc(f.name)}" value="${esc(con)}">`;
+      return `<tr><td><b>${esc(f.name)}</b>${f.required ? '<span class="tag ' + (missing ? 'r' : 'g') + '">required</span>' : ''}<br><small>${esc(f.description)}</small></td>
+       <td><select data-col="${esc(t.name)}|${esc(f.name)}"><option value="">(not supplied)</option>${cols.map(c => `<option${c === col ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></td><td>${fixed}</td></tr>`; }).join('')}</tbody></table></div>`;
+  }
+  h += `</div><div class="step"><h3>4. Check</h3><p class="small">A dry run: reads your files through the mapping and says what would load, without loading it.</p><button class="btn p" id="dt-check">Check the mapping</button><div id="dt-preview">${I.preview ? previewHtml(I) : ''}</div></div>`;
+  return h;
+}
+function previewHtml(I) {
+  const p = I.preview;
+  if (p.error) return `<div class="warn"><b>The mapping cannot be read yet.</b> ${esc(p.error)}${p.problems ? '<ul>' + p.problems.map(x => `<li>${esc(x)}</li>`).join('') + '</ul>' : ''}</div>`;
+  const c = p.counts, v = p.validation;
+  let h = `<div class="figs">${[['employees', c.employees], ['actions', c.actions], ['paid leave periods', c.admin_leave_periods], ['appeals', c.appeals], ['separations', c.separations]].map(([l, n]) => `<div class="fig"><b>${n.toLocaleString()}</b><span>${l} would load</span></div>`).join('')}</div>`;
+  h += p.ready_to_commit ? `<div class="ok"><b>Ready.</b> ${p.actions_that_would_be_excluded ? `${p.actions_that_would_be_excluded} actions would be set aside for the problems below; the rest are costed.` : 'No action would be set aside.'} <button class="btn p" id="dt-commit" style="margin-left:10px">Load these files</button></div>`
+    : `<div class="warn"><b>Not ready.</b> No usable ${c.employees ? 'discipline' : 'employee'} records yet: see what is missing below.</div>`;
+  const rules = Object.entries(v.counts_by_rule || {});
+  if (rules.length) h += `<details style="margin-top:12px"${p.ready_to_commit ? '' : ' open'}><summary>${v.total_issues.toLocaleString()} problems found (${v.blocking.toLocaleString()} blocking)</summary><p class="small">${rules.map(([k, n]) => `${esc(k.replaceAll('_', ' '))}: ${n.toLocaleString()}`).join(' · ')}</p><ul class="small">${v.issues.slice(0, 12).map(i => `<li>${esc(i.message)}</li>`).join('')}</ul></details>`;
+  const todo = I.codes;
+  if (Object.keys(todo).length) {
+    const std = rData.spec.standard_misconduct_categories;
+    h += `<h3 style="margin-top:22px">5. Translate your codes</h3><p class="small">Say what each of your codes means. A misconduct code left blank stays as your own category; any other untranslated code makes its rows unusable. Then check again.</p>`;
+    for (const [t, fields] of Object.entries(todo)) for (const [f, info] of Object.entries(fields)) {
+      const vals = I.mapping.tables[t]?.values?.[f] || {};
+      const fam = t === 'employees' && PER_JOB_FAMILY.includes(f) && info.column === I.mapping.tables.employees?.columns?.job_family;
+      const allowed = f === 'misconduct_category' ? std.map(s => [s.id, s.label]) : info.allowed.map(a => [a, a.replaceAll('_', ' ')]);
+      h += `<p style="margin:16px 0 6px"><b>${esc(t)} · ${esc(f)}</b> <small>from your ${esc(info.column)} column${fam ? ', decided once per job family' : ''}</small></p><div class="fields">${Object.entries(info.codes).map(([code, n]) =>
+        `<label class="f">${esc(code)} <small>${n.toLocaleString()} rows</small><select data-code="${esc(t)}|${esc(f)}|${esc(code)}"><option value="">${f === 'misconduct_category' ? '(keep as your own)' : '(not translated)'}</option>${allowed.map(([a, l]) => `<option value="${esc(a)}"${vals[code] === a ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`).join('')}</div>`;
+    }
+  }
+  return h;
+}
+function startIntake(out) {
+  if (out.error) { say(out.error); return; }
+  S.intake = {files: out.files, suggestion: out.suggestion, mapping: structuredClone(out.suggestion.suggested_mapping), client: S.intake?.client || 'Your organization', sector: S.meta.cost_model, preview: null, codes: {}};
+  rData();
+}
+function mergeCodes(I) { for (const [t, fs] of Object.entries(I.preview.codes_to_translate || {})) for (const [f, info] of Object.entries(fs)) {
+  const cur = ((I.codes[t] ||= {})[f] ||= {column: info.column, allowed: info.allowed, codes: {}});
+  if (cur.column !== info.column) Object.assign(cur, {column: info.column, codes: {}}); Object.assign(cur.codes, info.codes); } }
+function check() {
+  const I = S.intake; I.preview = call('intake_preview', {mapping: I.mapping, sector: I.sector, client_name: I.client});
+  if (!I.preview.error) mergeCodes(I);
+  $('#dt-preview').innerHTML = previewHtml(I);
+}
+const body = $('#dt-body');
+body.addEventListener('change', e => {
+  const t = e.target, I = S.intake;
+  if (t.id === 'dt-file') return upload(t.files);
+  if (!I) return;
+  const mp = I.mapping;
+  if (t.id === 'dt-client') I.client = t.value || 'Your organization';
+  else if (t.id === 'dt-sector') I.sector = t.value;
+  else if (t.id === 'dt-date') mp.date_format = t.value;
+  else if (t.dataset.tfile) { const n = t.dataset.tfile; if (!t.value) delete mp.tables[n]; else (mp.tables[n] ||= {file: t.value, columns: {}, values: {}, constants: {}}).file = t.value; I.preview = null; rData(); return; }
+  else if (t.dataset.col) { const [n, f] = t.dataset.col.split('|'), tm = mp.tables[n]; if (t.value) { tm.columns[f] = t.value; delete tm.constants?.[f]; } else delete tm.columns[f]; rData(); return; }
+  else if (t.dataset.con) { const [n, f] = t.dataset.con.split('|'), tm = mp.tables[n]; tm.constants ||= {}; if (t.value.trim() !== '') { tm.constants[f] = t.value.trim(); delete tm.columns[f]; } else delete tm.constants[f]; rData(); return; }
+  else if (t.dataset.code) { const [n, f, code] = t.dataset.code.split('|'), tm = mp.tables[n]; tm.values ||= {}; const vals = (tm.values[f] ||= {}); if (t.value) vals[code] = t.value; else delete vals[code]; }
+});
+body.addEventListener('click', e => {
+  const id = e.target.id;
+  if (id === 'dt-sample') busy(() => startIntake(call('intake_sample')), 'Reading the export…');
+  else if (id === 'dt-check') busy(check, 'Checking…');
+  else if (id === 'dt-commit') busy(async () => { const I = S.intake; const r = call('intake_commit', {mapping: I.mapping, sector: I.sector, client_name: I.client});
+    if (r.error) return say(r.error); S.meta = call('meta', {role: S.role}); S.intake = null; S.sel = null; S.iv = null; say(`Loaded. Every page now shows ${S.meta.agency}.`); location.hash = '#overview'; }, 'Costing your records…');
+  else if (id === 'dt-reset') busy(() => { call('reset'); S.meta = call('meta', {role: S.role}); S.sel = null; S.iv = null; say('Back to Harlow County.'); rData(); header(); });
+});
+const drop = () => $('#dt-drop');
+body.addEventListener('dragover', e => { if (e.target.closest('#dt-drop')) { e.preventDefault(); drop().classList.add('over'); } });
+body.addEventListener('dragleave', e => { if (e.target.closest('#dt-drop')) drop().classList.remove('over'); });
+body.addEventListener('drop', e => { if (e.target.closest('#dt-drop')) { e.preventDefault(); upload(e.dataTransfer.files); } });
+async function upload(list) {
+  const files = [...list].filter(f => /\.csv$/i.test(f.name));
+  if (!files.length) return say('Choose .csv files.');
+  await busy(async () => {
+    const dir = call('intake_clear').folder;
+    for (const f of files) {
+      const name = f.name.replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '') || 'file.csv';
+      py.FS.writeFile(dir + '/' + name, new Uint8Array(await f.arrayBuffer()));
+    }
+    startIntake(call('intake_files'));
+  }, 'Reading your files…');
+}
+
+boot();
+}
+</script>

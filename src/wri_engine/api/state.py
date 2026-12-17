@@ -20,6 +20,7 @@ import threading
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from wri_engine.adapters.base import SourceAdapter, ValidationReport
 from wri_engine.adapters.county_hr_csv import CountyHrCsvAdapter
@@ -34,7 +35,10 @@ from wri_engine.orgconfig import OrgConfig, default_org_config, load_org_config
 from wri_engine.paths import SYNTHETIC_DIR
 from wri_engine.schema import CanonicalDataset
 from wri_engine.sectors import DEFAULT_SECTOR
-from wri_engine.store import Store
+
+if TYPE_CHECKING:
+    # A type only. The in-browser demo (demo/) runs this module without a database.
+    from wri_engine.store import Store
 
 
 class NoDataset(RuntimeError):

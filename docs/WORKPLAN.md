@@ -8,7 +8,7 @@ starting, and update it in the same pull request as the work it describes.
 Business decisions (pricing, ownership, legal structure) are kept outside the repository. Do
 not add them here: the repository is public.
 
-Last updated 2026-11-18.
+Last updated 2026-12-17.
 
 ## Working arrangement
 
@@ -67,6 +67,7 @@ Two sessions work on the engine: a chat session and a Claude Code session.
 | Show as much of a finding as can safely be shown | Claude Code session | Done, PR #30 |
 | Phase 3, step 5: a library of starting figures for common interventions (placeholders) | Claude Code session | Done, PR #31 |
 | Phase 3, step 6: the owner's research in the library, confirmed by him; interventions aimed at chosen types of misconduct | Claude Code session | Done, `claude/library-research` |
+| A shareable demo that runs the engine in the browser | Claude Code session | Built, `claude/browser-demo`; awaiting the owner |
 
 ## Where things stand
 
@@ -980,6 +981,26 @@ methodology; this is what was done and what was deliberately left.
   existing five tables rather than new tables, because every one of them attaches to a record
   the template already has. Legal spend and unemployment data arriving as their own exports
   is a mapping problem, which the mapping layer already solves.
+
+## A demo that runs in the browser (2026-12-17)
+
+**The owner's request, 2026-12-17**: a shareable demo that "allows a user to play with the
+data, upload their own". A static page of numbers was not that, and hosting the product for
+strangers needs a server. So the demo runs the engine itself in the visitor's browser, under
+Pyodide; see `demo/README.md`.
+
+* `demo/bridge.py` stands in for the API and is held to it view by view by
+  `tests/test_demo_bridge.py`. `api/state.py` now imports the database store for its type
+  only, so the module loads without SQLAlchemy in the browser; nothing else in the engine
+  changed.
+* `make browser-demo` builds the folder. Pyodide is checked against npm's integrity hash and
+  every library against the fingerprint in `requirements.lock` (rule 16 holds: nothing new is
+  installed in the image or the product).
+* **For the owner to decide:** the demo is a deliberate exception to rule 3, since there is
+  no server for the page to call. Its roles show what each reader would see but protect
+  nothing, because everything runs on the visitor's computer; it holds only the synthetic
+  county or the visitor's own files. Whether to keep it, and whether to say so in CLAUDE.md,
+  is his call.
 
 ## Screening costs from published prices (2026-11-18)
 

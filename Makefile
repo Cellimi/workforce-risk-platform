@@ -2,7 +2,7 @@ VENV ?= .venv
 PY := $(VENV)/bin/python
 PIP := $(VENV)/bin/pip
 
-.PHONY: install lock lock-upgrade generate test lint fmt api serve ui demo clean package package-unlicensed
+.PHONY: install lock lock-upgrade generate test lint fmt api serve ui demo browser-demo clean package package-unlicensed
 
 # Every library at the exact version in requirements-dev.lock, each download checked
 # against the fingerprint recorded there, so everyone works on what the tests ran on.
@@ -42,8 +42,8 @@ test:
 	$(VENV)/bin/pytest -q --cov --cov-report=term-missing --cov-fail-under=85
 
 lint:
-	$(VENV)/bin/ruff check src tests app deploy
-	$(VENV)/bin/ruff format --check src tests app deploy
+	$(VENV)/bin/ruff check src tests app deploy demo
+	$(VENV)/bin/ruff format --check src tests app deploy demo
 
 fmt:
 	$(VENV)/bin/ruff format src tests app deploy
@@ -63,6 +63,11 @@ ui:
 
 demo: generate
 	@echo "Now run 'make api' in one terminal and 'make ui' in another."
+
+# The shareable in-browser demo: the engine itself, run by Pyodide in the visitor's browser.
+# Writes build/demo/. Downloads Pyodide and the wheels, each checked. See demo/README.md.
+browser-demo:
+	$(PY) demo/build.py
 
 # The install package a licensee receives: the container image with the license
 # verification key baked in, the operator's script and the guide. Needs Docker.
