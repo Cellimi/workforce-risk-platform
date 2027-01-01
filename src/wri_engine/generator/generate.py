@@ -79,6 +79,9 @@ APPEAL_COLUMNS = [
     "SETTLE_AMT",
     "OC_HOURS",
 ]
+#: The optional assignment history, written only with `--shifts`.
+ASSIGNMENT_FILE = "hr_asgn_hist.csv"
+ASSIGNMENT_COLUMNS = ["EMP_NBR", "BEG_DT", "END_DT", "WORK_LOC", "SHIFT_CD"]
 SEPARATION_COLUMNS = [
     "EMP_NBR",
     "TERM_DT",
@@ -100,6 +103,13 @@ class GeneratedExport:
     appeals: list[dict] = field(default_factory=list)
     separations: list[dict] = field(default_factory=list)
     manifest: dict = field(default_factory=dict)
+    #: Written only when an option asks for them (`--shifts`, `--narratives`). The default
+    #: export has none of these, and its files are exactly what they always were.
+    action_extra_columns: list[str] = field(default_factory=list)
+    assignments: list[dict] | None = None
+    #: Other files, by path relative to the output directory: decision letters and the
+    #: answer keys the tests check the components against.
+    extra_files: dict[str, bytes] = field(default_factory=dict)
 
     TABLES = {
         "hr_empl_master.csv": ("employees", EMPLOYEE_COLUMNS),
@@ -114,12 +124,21 @@ class GeneratedExport:
 
         out_dir.mkdir(parents=True, exist_ok=True)
         written: list[Path] = []
-        for filename, (attr, columns) in self.TABLES.items():
+        tables = [(f, attr, list(columns)) for f, (attr, columns) in self.TABLES.items()]
+        tables[1][2].extend(self.action_extra_columns)
+        if self.assignments is not None:
+            tables.append((ASSIGNMENT_FILE, "assignments", ASSIGNMENT_COLUMNS))
+        for filename, attr, columns in tables:
             path = out_dir / filename
             with open(path, "w", newline="") as fh:
                 writer = csv.DictWriter(fh, fieldnames=columns)
                 writer.writeheader()
                 writer.writerows(getattr(self, attr))
+            written.append(path)
+        for relative, content in sorted(self.extra_files.items()):
+            path = out_dir / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
             written.append(path)
         manifest_path = out_dir / "manifest.json"
         manifest_path.write_text(json.dumps(self.manifest, indent=2, sort_keys=True) + "\n")
@@ -322,13 +341,27 @@ class _Generator:
     def _in_pattern(self, emp: _Emp, pattern: dict) -> bool:
         return emp.role.id == pattern["role_family"] and emp.location == pattern["work_location"]
 
-    def _make_action(self, emp: _Emp, pattern: dict) -> None:
+    def _make_action(
+        self,
+        emp: _Emp,
+        pattern: dict,
+        category: str | None = None,
+        incident: date | None = None,
+        allow_removal: bool = True,
+    ) -> str | None:
+        """One action for `emp`, or None if it would not be decided in the window.
+
+        `category`, `incident` and `allow_removal` are for the planted effects of the
+        optional layers, which add actions to a finished export. Left at their defaults, the
+        draws are exactly those the default export has always made.
+        """
         span = emp.active_between(self.window_start, self.as_of)
         if span is None:
-            return
+            return None
         timing = self.p["timing"]
         # Work backwards from the decision so the decision always lands inside the window.
-        incident = self._rand_date(span[0], span[1])
+        if incident is None:
+            incident = self._rand_date(span[0], span[1])
         proposal = incident + timedelta(
             days=GeneratorProfile.triangular_days(self.rng, timing["incident_to_proposal"])
         )
@@ -338,11 +371,15 @@ class _Generator:
         if decision > span[1]:
             # Still open at the extract date, or the employee left before it was decided.
             # Either way there is no decided action to cost.
-            return
+            return None
 
-        category = self._pick_category(emp, pattern)
+        if category is None:
+            category = self._pick_category(emp, pattern)
         tier = self.p["category_severity_tier"][category]
         action_type = self._pick_action_type(emp, tier, pattern)
+        if action_type == "removal" and not allow_removal:
+            # An action added after the employee rows are written cannot end employment.
+            action_type = "suspension_15_plus"
         action_id = self._next("A", 5)
 
         min_days, max_days = self.org.action_types[action_type]["suspension_days_range"]
@@ -411,6 +448,7 @@ class _Generator:
         appeal = self._maybe_appeal(emp, action_id, action_type, decision, suspension_days)
         if action_type == "removal":
             self._resolve_removal(emp, action_id, decision, appeal)
+        return action_id
 
     def _pick_category(self, emp: _Emp, pattern: dict) -> str:
         weights = {
@@ -706,6 +744,16 @@ class _Generator:
         return injected
 
 
+#: The embedded pattern with nothing in it, for the dataset with no effects at all.
+NO_PATTERN = {
+    "role_family": "",
+    "work_location": "",
+    "action_rate_multiplier": 1.0,
+    "category_weight_multipliers": {},
+    "severity_shift": 0.0,
+}
+
+
 def _parse(text: str) -> date:
     from datetime import datetime
 
@@ -721,10 +769,26 @@ def generate(
     org: OrgConfig | None = None,
     profile: GeneratorProfile | None = None,
     mapping_path: Path | None = None,
+    *,
+    shifts: bool = False,
+    narratives: bool = False,
+    effects: bool = True,
 ) -> GeneratedExport:
-    """Build one complete synthetic county HR export. Deterministic in `seed`."""
+    """Build one complete synthetic county HR export. Deterministic in `seed`.
+
+    The options add the layers the machine learning components need
+    (`wri_engine.generator.ml_layers`): `shifts` an assignment history, the shift and place
+    of each incident and the planted effects; `narratives` a case note and a legacy charge
+    code on each action, and decision letters. `effects=False` makes the dataset with no
+    effects at all: the embedded Phase 2 pattern is switched off, and nothing is planted.
+
+    With every option at its default, the export is byte-for-byte what it always was: the
+    layers run only after every default draw has been made.
+    """
     org = org or default_org_config()
     profile = profile or load_generator_profile()
+    if not effects:
+        profile = GeneratorProfile({**profile.raw, "embedded_pattern": NO_PATTERN})
     mapping_path = mapping_path or MAPPING_FILE
     with open(mapping_path) as fh:
         mapping = yaml.safe_load(fh)
@@ -734,6 +798,14 @@ def generate(
     gen.build_actions()
     injected = gen.inject_data_quality_issues()
     gen.emit_employees()
+    # Every draw of the default export has been made. Whatever runs below runs only when an
+    # option asks for it, so it cannot change a default file.
+    layers = None
+    if shifts or narratives or not effects:
+        from wri_engine.generator.ml_layers import MlLayers
+
+        layers = MlLayers(gen, shifts=shifts, narratives=narratives, effects=effects)
+        layers.run()
 
     export = GeneratedExport(
         employees=gen.employee_rows,
@@ -767,4 +839,6 @@ def generate(
             "mapping_county_hr_csv.yaml": _file_digest(mapping_path),
         },
     }
+    if layers is not None:
+        layers.finish(export)
     return export

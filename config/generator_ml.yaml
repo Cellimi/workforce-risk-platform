@@ -1,0 +1,253 @@
+# Optional layers of the synthetic generator, for the machine learning components
+# (the owner's machine learning spec of 2027-01-01, step 3).
+#
+# Nothing here is read unless an option asks for it (`--shifts`, `--narratives`,
+# `--no-effects`). The default export does not read this file, and is byte-for-byte what it
+# was before these options existed.
+#
+# Every figure here is a modelling choice for test data, not a finding about any workforce.
+# The planted effects exist so that tests can check the outlook finds what was put there,
+# and finds nothing where nothing was. Synthetic results prove the pipeline works, not that
+# it is accurate on real data.
+
+# ----------------------------------------------------------------------------- shifts
+shifts:
+  # Which shifts each work schedule is staffed on. A 12-hour post runs days and nights; a
+  # 24-on/48-off firefighter rotates; a weekday civilian works days, with a few on evenings
+  # or nights (custodial, yard and call-out work).
+  by_schedule:
+    shift_12: {day: 0.5, night: 0.5}
+    fire_24_48: {rotating: 1.0}
+    civilian_5x8: {day: 0.90, evening: 0.07, night: 0.03}
+  # The chance that someone moves once during the three years, and of those moves the
+  # share that are to another location rather than another shift.
+  move_probability: 0.30
+  location_move_share: 0.30
+  # The share of actions whose record gives no shift, so the "unknown shift" rules have
+  # something to act on. One job family is left mostly unrecorded, so that its shift views
+  # are hidden (more than outlook_shift_unknown_max_share in config/models.yaml).
+  incident_shift_blank_share: 0.05
+  incident_shift_blank_share_by_role:
+    equipment_operator: 0.40
+  # The share of actions whose record does not say where the incident happened.
+  incident_location_blank_share: 0.30
+
+# ----------------------------------------------------------------------------- planted effects
+# Switched off, together with the embedded Phase 2 pattern in generator_profile.yaml, by
+# `--no-effects`: that dataset has no effect of any kind, and the outlook should report
+# nothing unusual in it.
+planted_effects:
+  night_shift:
+    role_family: deputy
+    work_location: South District
+    shift: night
+    category: attendance_awol
+    # That group's rate for this type of misconduct, as a multiple of the job's rate.
+    rate_multiplier: 4.0
+  rising:
+    role_family: maintenance_worker
+    work_location: North Yard
+    # The group's rate in the last third of the window, as a multiple of the job's rate.
+    # The first third has no added actions; the middle third half as many as the last.
+    final_period_multiplier: 2.5
+  # Groups with no planted effect, of a size like the planted ones, for the outlook's tests
+  # to rank against. The embedded Phase 2 pattern (corrections officers at Main Detention
+  # Center) is not among them.
+  no_effect_groups:
+    - {role_family: deputy, work_location: North District, shift: night}
+    - {role_family: deputy, work_location: Central Headquarters, shift: night}
+    - {role_family: deputy, work_location: South District, shift: day}
+    - {role_family: corrections_officer, work_location: Annex Detention Facility, shift: night}
+    - {role_family: maintenance_worker, work_location: South Yard}
+    - {role_family: equipment_operator, work_location: North Yard}
+
+# ----------------------------------------------------------------------------- narratives
+narratives:
+  # A note that names a second charge. The first stays the primary category for costing.
+  multi_charge_share: 0.15
+  # Of the actions the county coded as conduct unbecoming or policy violation, the share
+  # whose note describes theft or an ethics breach. Those have no clear home among the
+  # twelve categories, so the classifier should send them to "Needs review".
+  needs_review_share: 0.08
+  needs_review_from: [conduct_unbecoming, policy_violation]
+  # How untidy the notes are.
+  typo_rate: 0.04
+  abbreviation_rate: 0.6
+  drop_punctuation_share: 0.5
+  lowercase_share: 0.35
+  uppercase_share: 0.1
+  # The charge code as the legacy system holds it: several codes for the same conduct, and
+  # sometimes none. The county's own MISCND_CD stays the code its HR office assigned.
+  raw_code_blank_share: 0.12
+  raw_codes:
+    attendance_awol: [AWOL, ATT-02, No call/no show, NCNS, ATT, UNSCHED ABS]
+    tardiness: [TARDY, ATT-01, LATE, TRD]
+    time_falsification: [TIME FALS, TF-1, FALSIFIED TS, T&A]
+    insubordination: [INSUB, INS-1, REFUSED ORDER]
+    conduct_unbecoming: [CUB, CONDUCT, C/U, UNBECOMING]
+    policy_violation: [POL, SOP VIOL, POLICY, GO VIOL]
+    use_of_force: [UOF, FORCE, R2R VIOL]
+    vehicle_misuse: [VEH ACC, MVA, VEH, PREV ACC]
+    harassment_violence: [HARASS, HWV, EEO-H, THREAT]
+    drug_alcohol: [D/A, DRUG, ALC, POS TEST]
+    neglect_of_duty: [NEG, NOD, NEGLECT]
+    off_duty_misconduct: [OFF DUTY, ODM, ARREST]
+  # Abbreviations seen in case notes, applied word by word.
+  abbreviations:
+    employee: EE
+    supervisor: supv
+    sergeant: sgt
+    without: w/o
+    with: w/
+    approximately: approx
+    because: b/c
+    report: rpt
+    reported: rptd
+    hours: hrs
+    minutes: min
+    vehicle: veh
+    department: dept
+    and: "&"
+    before: b4
+    number: "#"
+    received: recd
+  titles: [EE, the employee, employee, the officer, staff member, the worker]
+  # The charge, one or more ways of putting it per subtype. {date}, {time}, {place},
+  # {minutes}, {hours} and {title} are filled in. No person is ever named.
+  templates:
+    attendance_awol:
+      Unscheduled absence:
+        - "{title} called off for the {time} shift on {date} with no leave balance available"
+        - "unscheduled absence on {date}, {title} did not have approved leave"
+      Failure to report:
+        - "{title} failed to report for scheduled shift at {place} on {date} and did not call in"
+        - "no call no show on {date} for the {time} shift"
+      AWOL:
+        - "{title} was absent without leave from {date} for {hours} hours, supervisor could not reach"
+        - "AWOL beginning {date}, {title} left post at {place} and did not return"
+      Leave abuse:
+        - "pattern of sick leave taken before and after days off, most recently {date}"
+        - "{title} used sick leave on {date} but was seen working a second job"
+    tardiness:
+      Late to shift:
+        - "{title} arrived {minutes} minutes late for the {time} shift on {date}"
+        - "late to roll call on {date} at {place}, {minutes} minutes"
+      Late from break:
+        - "returned {minutes} minutes late from meal break on {date}"
+        - "{title} was late coming back from break on {date} leaving the post short"
+      Repeated tardiness:
+        - "fifth late arrival this quarter, most recent {date}, {minutes} minutes"
+        - "repeated tardiness after prior counseling, latest on {date}"
+    time_falsification:
+      Timesheet falsification:
+        - "{title} recorded {hours} hours on the timesheet for {date} that were not worked"
+        - "timesheet for the week of {date} shows hours at {place} when the employee was not on site"
+      Buddy punching:
+        - "{title} clocked in for a coworker on {date} at {place}"
+        - "badge swipe on {date} made by another employee on this employee's behalf"
+      Unearned overtime claim:
+        - "claimed {hours} hours of overtime on {date} that the supervisor did not approve and were not worked"
+        - "overtime slip for {date} does not match the post log"
+    insubordination:
+      Refusal of direct order:
+        - "{title} refused a direct order from the supervisor on {date} to take the assigned post"
+        - "declined to complete the assignment on {date} after being ordered twice"
+      Disrespect toward supervisor:
+        - "{title} used profanity toward the sergeant in front of staff on {date}"
+        - "was openly disrespectful to the supervisor at {place} on {date}"
+    conduct_unbecoming:
+      Public conduct:
+        - "{title} was rude and used profanity with a member of the public at {place} on {date}"
+        - "complaint from a resident about the employee's conduct on {date}"
+      Social media conduct:
+        - "posted derogatory comments about the department on social media on {date}"
+        - "social media post on {date} identified the employee's post and mocked the public"
+      Untruthfulness:
+        - "{title} gave a false account to the investigator on {date}"
+        - "was untruthful about the events of {date} when interviewed"
+    policy_violation:
+      Report writing:
+        - "incident report for {date} was incomplete and filed late"
+        - "{title} did not complete the required report for the {date} incident at {place}"
+      Evidence handling:
+        - "evidence from {date} was not logged or secured as required"
+        - "property bag from the {date} call was left unsecured in the veh"
+      Safety procedure:
+        - "{title} did not follow the lockout procedure at {place} on {date}"
+        - "safety check skipped on {date} contrary to written procedure"
+      Records access:
+        - "accessed records with no work reason on {date}"
+        - "{title} looked up a neighbor's file in the records system on {date}"
+    use_of_force:
+      Excessive force:
+        - "force used on {date} at {place} exceeded what the situation required"
+        - "{title} struck a restrained person on {date}"
+      Failure to report force:
+        - "did not report a use of force on {date} as the policy requires"
+        - "force incident on {date} at {place} not reported until asked"
+      De-escalation failure:
+        - "{title} escalated a verbal encounter on {date} instead of using de-escalation"
+        - "failure to attempt de-escalation before going hands on, {date}"
+    vehicle_misuse:
+      Preventable accident:
+        - "backed the county vehicle into a post at {place} on {date}"
+        - "{title} rear ended another vehicle on {date}, found preventable"
+      Unauthorized use:
+        - "used the county vehicle for a personal errand on {date}"
+        - "county truck taken home overnight on {date} without approval"
+      Pursuit policy violation:
+        - "{title} continued a pursuit on {date} after being told to stop"
+        - "pursuit on {date} did not follow the pursuit policy"
+    harassment_violence:
+      Harassment:
+        - "made repeated unwelcome comments to a coworker at {place}, latest on {date}"
+        - "{title} sent harassing messages to a coworker on {date}"
+      Hostile conduct:
+        - "shouted at and crowded a coworker in the break room on {date}"
+        - "hostile behavior toward staff at {place} on {date}"
+      Threats:
+        - "{title} threatened a coworker during an argument on {date}"
+        - "made a threatening statement to the supervisor on {date}"
+    drug_alcohol:
+      Positive test:
+        - "random test on {date} came back positive"
+        - "{title} tested positive after the {date} incident"
+      Refusal to test:
+        - "refused a reasonable suspicion test on {date}"
+        - "{title} declined the post accident test on {date}"
+      On-duty impairment:
+        - "appeared impaired on duty at {place} on {date}, odor of alcohol"
+        - "{title} was unsteady and slurring speech on the {time} shift {date}"
+    neglect_of_duty:
+      Failure to respond:
+        - "did not respond to a call for service on {date}"
+        - "{title} failed to answer radio calls for {minutes} minutes on {date}"
+      Post abandonment:
+        - "left the assigned post at {place} unattended on {date}"
+        - "{title} abandoned post for {minutes} minutes on the {time} shift {date}"
+      Inattention to duty:
+        - "found asleep on duty at {place} on {date}"
+        - "{title} missed required rounds on {date}"
+    off_duty_misconduct:
+      Off-duty arrest:
+        - "arrested off duty on {date}, charges pending"
+        - "{title} was cited by another agency off duty on {date}"
+      Off-duty conduct:
+        - "off duty altercation on {date} brought discredit on the county"
+        - "{title} was involved in an off duty incident on {date} reported by the public"
+  # Theft and ethics: no clear home among the twelve categories.
+  needs_review_templates:
+    - "{title} took county fuel card for personal fuel purchases, latest on {date}"
+    - "tools missing from {place}, found in the employee's personal vehicle on {date}"
+    - "accepted gift cards from a vendor on {date}"
+    - "used the county credit card for personal purchases on {date}"
+    - "{title} steered a contract at {place} to a relative's company, found on {date}"
+    - "cash from the collection box at {place} short, employee admitted taking it on {date}"
+
+# ----------------------------------------------------------------------------- letters
+letters:
+  # Decision letters written as Word files and PDFs, for the classifier's text extraction.
+  # Only formal actions get a letter, not documented counseling.
+  count: 60
+  layouts: [memo, form, letter]
+  formats: [docx, pdf]
