@@ -8,7 +8,7 @@ starting, and update it in the same pull request as the work it describes.
 Business decisions (pricing, ownership, legal structure) are kept outside the repository. Do
 not add them here: the repository is public.
 
-Last updated 2026-11-18.
+Last updated 2027-01-01.
 
 ## Working arrangement
 
@@ -67,6 +67,7 @@ Two sessions work on the engine: a chat session and a Claude Code session.
 | Show as much of a finding as can safely be shown | Claude Code session | Done, PR #30 |
 | Phase 3, step 5: a library of starting figures for common interventions (placeholders) | Claude Code session | Done, PR #31 |
 | Phase 3, step 6: the owner's research in the library, confirmed by him; interventions aimed at chosen types of misconduct | Claude Code session | Done, `claude/library-research` |
+| Machine learning, step 1: the model rules in CLAUDE.md and `config/models.yaml` | Claude Code session | Built, `claude/ml-model-rules`; awaiting the owner's review |
 
 ## Where things stand
 
@@ -980,6 +981,50 @@ methodology; this is what was done and what was deliberately left.
   existing five tables rather than new tables, because every one of them attaches to a record
   the template already has. Legal spend and unemployment data arriving as their own exports
   is a mapping problem, which the mapping layer already solves.
+
+## Machine learning (2027-01-01)
+
+**The owner's spec, 2027-01-01**: "WRI machine learning spec: intake, classifier and group
+predictor", kept in the owner's Drive (not linked here). It adds two components: a
+**classifier** that proposes a misconduct type for messy discipline records, for a person to
+approve, and a **group outlook** that predicts the number and cost of discipline actions for
+a job at a location, on a shift, or both, over the next 12 months. Neither scores a person.
+
+It is built in six pull requests, in this order, each claimed here first:
+
+| Step | Build | Accept when |
+|---|---|---|
+| 1 | The model rules in CLAUDE.md; `config/models.yaml`; no taxonomy changes | Every setting loads by id; a missing id is an error |
+| 2 | Shift and assignment fields, intake mapping, employee-years by group | Old files load unchanged; existing cost totals do not move by a cent |
+| 3 | Generator: shifts, narratives, letters, planted effects | Same seed, same files; default output is identical to today's |
+| 4 | Classifier: text extraction, keyword rules, trained model, review queue | The trained model beats the rules on the held-out set; no code is committed without approval or the auto-accept bar |
+| 5 | Outlook engine and backtest | It beats the job average; the planted night-shift effect ranks above the no-effect groups; the range test passes |
+| 6 | `GET /outlook`, the Outlook page, a section in the record-level working papers | The executive role is refused by the server; the client report contains no predictions; no response contains an employee id; every figure is labelled an estimate |
+
+### Step 1, built: the rules and the settings
+
+- **CLAUDE.md** carries the spec's eight rules for the models, under "Phase boundary", with
+  its cautions: no protected characteristic as an input, nothing shown that has not passed
+  the backtest, case text kept in the engagement's folder only, and the harm a group
+  prediction can do if it is answered with closer watching.
+- **`config/models.yaml`** holds the ten settings the spec names, read by
+  `src/wri_engine/model_settings.py` by id. A missing id, a share outside 0 to 1, a count
+  that is not whole, a coverage band upside down, or a category that is not in the taxonomy
+  is an error. Every setting is `TBD-MIKE`: the spec proposes them, and only the owner
+  confirms one, in his own words (`MODELS_AWAITING_OWNER_REVIEW` in
+  `tests/test_model_settings.py` lists them).
+- **The taxonomy is unchanged**: the twelve categories in `config/org_county.yaml`, as the
+  owner confirmed on 2027-01-01. A test holds them.
+- Nothing in the cost baseline, detection or the API changed. No dependency was added:
+  scikit-learn and numpy come with the step that first uses them (step 4).
+
+**Open decisions for the owner** (from the spec):
+
+1. Is 12 months the right horizon? The spec recommends yes.
+2. May any client text go to an outside language model? The spec recommends not in version 1.
+3. Who writes the 200 held-out examples for the classifier, and by when?
+4. Confirm or change the proposed thresholds: 20% unknown shift, 95% precision on 50
+   examples, and 70% to 90% range coverage.
 
 ## Screening costs from published prices (2026-11-18)
 
