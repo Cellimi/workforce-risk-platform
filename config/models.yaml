@@ -1,0 +1,148 @@
+# Model settings -- the classifier and the group outlook.
+#
+# The owner's machine learning spec (2027-01-01) adds two components: a classifier that
+# proposes a misconduct type for a discipline record, for a person to approve, and a group
+# outlook that predicts how many discipline actions a job at a location or on a shift may see
+# over the coming months, and what they would cost. Every threshold either one uses lives
+# here and is fetched by id (src/wri_engine/model_settings.py). A missing id is a hard error,
+# never a default, exactly as for config/assumptions.yaml and config/detection.yaml.
+#
+# Nothing here is a cost coefficient and nothing here can move a dollar of the cost baseline.
+#
+# status = TBD-MIKE means a starting value proposed in the spec and NOT yet reviewed by the
+# owner. Every entry starts that way (the spec's rule 8). Only the owner changes that, by
+# saying so to the session in his own words.
+#
+# These are settings, not estimates, so low and high equal the value: the Low and High
+# sensitivity modes of the cost baseline do not apply to them.
+
+settings:
+# ---------------------------------------------------------------- classifier
+- id: classifier_auto_accept_min_precision
+  value: 0.95
+  low: 0.95
+  high: 0.95
+  unit: proportion
+  applies_to: {component: classifier}
+  source: 'Proposed starting value in the owner''s machine learning spec of 2027-01-01 ("Both numbers are proposed starting values"). Not yet reviewed.'
+  confidence: low
+  owner: Michael V. Celli
+  status: TBD-MIKE
+  last_reviewed: '2027-01-01'
+  notes: 'A person approves every code the classifier proposes, unless that category has earned the right to skip review for this client: at least this share of the codes it proposed were right, measured on the reviewed examples from this client. Precision is measured per category, never as overall accuracy.'
+
+- id: classifier_auto_accept_min_examples
+  value: 50
+  low: 50
+  high: 50
+  unit: reviewed examples
+  applies_to: {component: classifier}
+  source: 'Proposed starting value in the owner''s machine learning spec of 2027-01-01 ("Both numbers are proposed starting values"). Not yet reviewed.'
+  confidence: low
+  owner: Michael V. Celli
+  status: TBD-MIKE
+  last_reviewed: '2027-01-01'
+  notes: 'How many reviewed examples of a category, from this client, the precision above must rest on before that category may skip review. Fewer, and every code in it still goes to a person.'
+
+# ---------------------------------------------------------------- outlook
+- id: outlook_horizon_months
+  value: 12
+  low: 12
+  high: 12
+  unit: months
+  applies_to: {component: outlook}
+  source: 'Recommended in the owner''s machine learning spec of 2027-01-01, because it matches annual budgets and most groups have too few actions for a shorter one. Listed there as an open decision for the owner. Not yet reviewed.'
+  confidence: low
+  owner: Michael V. Celli
+  status: TBD-MIKE
+  last_reviewed: '2027-01-01'
+  notes: 'How far ahead the outlook predicts discipline for a group.'
+
+- id: outlook_range_level
+  value: 0.80
+  low: 0.80
+  high: 0.80
+  unit: proportion
+  applies_to: {component: outlook}
+  source: 'The "80% range" the owner''s machine learning spec of 2027-01-01 asks each result to show. Not yet reviewed.'
+  confidence: low
+  owner: Michael V. Celli
+  status: TBD-MIKE
+  last_reviewed: '2027-01-01'
+  notes: 'Each prediction shows a range the real count should fall in this often. A prediction is an estimate and is never shown without its range.'
+
+- id: outlook_backtest_min_years
+  value: 3
+  low: 3
+  high: 3
+  unit: years
+  applies_to: {component: outlook}
+  source: 'Proposed starting value in the owner''s machine learning spec of 2027-01-01 ("These thresholds are proposed starting values"). Not yet reviewed.'
+  confidence: low
+  owner: Michael V. Celli
+  status: TBD-MIKE
+  last_reviewed: '2027-01-01'
+  notes: 'The outlook is shown for a client only if the records cover at least this many years. With less, the page says there is not enough evidence to predict; hotspots and drift still work.'
+
+- id: outlook_backtest_holdout_months
+  value: 12
+  low: 12
+  high: 12
+  unit: months
+  applies_to: {component: outlook}
+  source: 'The owner''s machine learning spec of 2027-01-01: "hide the last 12 months, predict them, and compare." Not yet reviewed.'
+  confidence: low
+  owner: Michael V. Celli
+  status: TBD-MIKE
+  last_reviewed: '2027-01-01'
+  notes: 'Before anything is shown, the outlook is tested on this client: the most recent months are hidden, predicted from what came before, and compared with what happened.'
+
+- id: outlook_range_coverage_min
+  value: 0.70
+  low: 0.70
+  high: 0.70
+  unit: proportion
+  applies_to: {component: outlook}
+  source: 'Proposed starting value in the owner''s machine learning spec of 2027-01-01 ("These thresholds are proposed starting values"). Not yet reviewed.'
+  confidence: low
+  owner: Michael V. Celli
+  status: TBD-MIKE
+  last_reviewed: '2027-01-01'
+  notes: 'In the backtest, the range must contain the real count for at least this share of groups. Less means the ranges are too narrow, and the outlook is not shown.'
+
+- id: outlook_range_coverage_max
+  value: 0.90
+  low: 0.90
+  high: 0.90
+  unit: proportion
+  applies_to: {component: outlook}
+  source: 'Proposed starting value in the owner''s machine learning spec of 2027-01-01 ("These thresholds are proposed starting values"). Not yet reviewed.'
+  confidence: low
+  owner: Michael V. Celli
+  status: TBD-MIKE
+  last_reviewed: '2027-01-01'
+  notes: 'And for at most this share. More means the ranges are so wide they say little, and the outlook is not shown.'
+
+- id: outlook_shift_unknown_max_share
+  value: 0.20
+  low: 0.20
+  high: 0.20
+  unit: proportion
+  applies_to: {component: outlook}
+  source: 'Proposed starting value in the owner''s machine learning spec of 2027-01-01 ("The 20% is a proposed starting value"). Not yet reviewed.'
+  confidence: low
+  owner: Michael V. Celli
+  status: TBD-MIKE
+  last_reviewed: '2027-01-01'
+  notes: 'If more than this share of a job''s actions have no known shift, that job''s shift views are hidden. A shift is never guessed from a schedule.'
+
+category_lists:
+- id: classifier_always_review_categories
+  categories: [drug_alcohol, use_of_force, harassment_violence]
+  applies_to: {component: classifier}
+  source: 'The owner''s machine learning spec of 2027-01-01: "Drug and alcohol, use of force, and harassment or workplace violence always go to a person." Not yet reviewed as a setting.'
+  confidence: low
+  owner: Michael V. Celli
+  status: TBD-MIKE
+  last_reviewed: '2027-01-01'
+  notes: 'Codes in these categories always go to a person, whatever the classifier''s record for the client. Each id must be a misconduct category in config/org_county.yaml.'
