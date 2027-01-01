@@ -24,6 +24,7 @@ from wri_engine.schema.enums import (
     FLSAStatus,
     InvestigationType,
     SeparationReason,
+    Shift,
 )
 
 _DEFAULT_ANNUAL_PAID_HOURS = 2080
@@ -102,6 +103,13 @@ class DisciplineAction(CanonicalModel):
     #: leaves data loaded before this field existed costing exactly as it did. The private
     #: intake template asks for it rather than relying on the default.
     written_conduct_policy: bool = True
+    #: The shift the incident happened on, which may not be the one the person works now.
+    #: Never costed; used only to place the action in a group for the outlook. Unknown
+    #: unless the record says.
+    incident_shift: Shift = Shift.UNKNOWN
+    #: Where the incident happened, when the record says. For someone who has since moved,
+    #: this is not the location on today's roster. Never costed.
+    incident_location: str | None = None
 
     @model_validator(mode="after")
     def _investigation_consistency(self) -> DisciplineAction:
@@ -127,6 +135,32 @@ class AdminLeavePeriod(CanonicalModel):
     @property
     def calendar_days(self) -> int:
         return (self.end_date - self.start_date).days + 1
+
+
+class Assignment(CanonicalModel):
+    """Where someone worked, and on which shift, for a stretch of time.
+
+    The roster says where a person works today. An assignment history says where they were
+    on each day, so a group's staffing time is counted where it was actually spent. Never
+    costed: it changes no dollar, only which group a day of work belongs to.
+    """
+
+    employee_id: str
+    start_date: date
+    #: Blank means the assignment is current.
+    end_date: date | None = None
+    #: Blank means the location on the roster.
+    work_location: str | None = None
+    shift: Shift = Shift.UNKNOWN
+
+    @model_validator(mode="after")
+    def _dates_ordered(self) -> Assignment:
+        if self.end_date is not None and self.end_date < self.start_date:
+            raise ValueError("end_date precedes start_date")
+        return self
+
+    def covers(self, day: date) -> bool:
+        return self.start_date <= day and (self.end_date is None or day <= self.end_date)
 
 
 class AppealOrGrievance(CanonicalModel):
@@ -232,6 +266,8 @@ class CanonicalDataset(BaseModel):
     leave_periods: list[AdminLeavePeriod] = Field(default_factory=list)
     appeals: list[AppealOrGrievance] = Field(default_factory=list)
     separations: list[Separation] = Field(default_factory=list)
+    #: Optional. Without it, a person's time is counted where the roster puts them now.
+    assignments: list[Assignment] = Field(default_factory=list)
 
     def employees_by_id(self) -> dict[str, Employee]:
         return {e.employee_id: e for e in self.employees}
@@ -251,3 +287,10 @@ class CanonicalDataset(BaseModel):
 
     def separations_by_action(self) -> dict[str, Separation]:
         return {s.linked_action_id: s for s in self.separations if s.linked_action_id}
+
+    def assignments_by_employee(self) -> dict[str, list[Assignment]]:
+        """Each person's assignments, earliest first."""
+        out: dict[str, list[Assignment]] = {}
+        for assignment in sorted(self.assignments, key=lambda a: (a.employee_id, a.start_date)):
+            out.setdefault(assignment.employee_id, []).append(assignment)
+        return out

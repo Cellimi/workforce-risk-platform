@@ -291,6 +291,44 @@ def insurance_retention_may_double_count(data: CanonicalDataset, org: OrgConfig)
         )
 
 
+def orphan_assignments(data: CanonicalDataset, org: OrgConfig) -> Iterator[Issue]:
+    """An assignment for someone not on the roster places no one's time. It is a warning,
+    because no cost depends on assignments; the outlook simply cannot use it."""
+    known = set(data.employees_by_id())
+    for employee_id in sorted({a.employee_id for a in data.assignments} - known):
+        yield Issue(
+            rule_id="orphan_assignment",
+            severity=Severity.WARNING,
+            entity="assignment",
+            entity_id=employee_id,
+            field="employee_id",
+            message=(
+                f"assignments name employee {employee_id!r}, who is not in the employee "
+                "master, so that time is not counted anywhere"
+            ),
+        )
+
+
+def overlapping_assignments(data: CanonicalDataset, org: OrgConfig) -> Iterator[Issue]:
+    """Two assignments for one person on the same day. Each day is counted once: where the
+    later-starting assignment puts them. Reported so the history can be corrected."""
+    for employee_id, stints in data.assignments_by_employee().items():
+        for earlier, later in zip(stints, stints[1:], strict=False):
+            if earlier.end_date is None or earlier.end_date >= later.start_date:
+                yield Issue(
+                    rule_id="overlapping_assignments",
+                    severity=Severity.WARNING,
+                    entity="assignment",
+                    entity_id=employee_id,
+                    field="end_date",
+                    message=(
+                        f"employee {employee_id}'s assignment from {earlier.start_date} runs "
+                        f"past the start of the next one on {later.start_date}. Each day is "
+                        "counted once, under the assignment that started later."
+                    ),
+                )
+
+
 #: Every rule, in the order the report presents them.
 RULES = [
     orphan_actions,
@@ -305,6 +343,8 @@ RULES = [
     orphan_separations,
     resolved_appeal_has_date,
     insurance_retention_may_double_count,
+    orphan_assignments,
+    overlapping_assignments,
 ]
 
 

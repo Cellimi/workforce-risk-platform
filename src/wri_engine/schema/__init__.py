@@ -12,10 +12,12 @@ from wri_engine.schema.enums import (
     InvestigationType,
     OccupationGroup,
     SeparationReason,
+    Shift,
 )
 from wri_engine.schema.models import (
     AdminLeavePeriod,
     AppealOrGrievance,
+    Assignment,
     CanonicalDataset,
     CostLineItem,
     DisciplineAction,
@@ -32,6 +34,7 @@ __all__ = [
     "AppealForum",
     "AppealOrGrievance",
     "AppealOutcome",
+    "Assignment",
     "CanonicalDataset",
     "CostComponent",
     "CostLineItem",
@@ -44,4 +47,5 @@ __all__ = [
     "OccupationGroup",
     "Separation",
     "SeparationReason",
+    "Shift",
 ]

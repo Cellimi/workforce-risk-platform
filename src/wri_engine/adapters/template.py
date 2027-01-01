@@ -44,6 +44,7 @@ from wri_engine.schema import (
     AppealForum,
     AppealOrGrievance,
     AppealOutcome,
+    Assignment,
     CanonicalDataset,
     CoverageMethod,
     DecidingOfficialLevel,
@@ -54,6 +55,7 @@ from wri_engine.schema import (
     OccupationGroup,
     Separation,
     SeparationReason,
+    Shift,
 )
 from wri_engine.sectors import DEFAULT_SECTOR, SectorPack, get_pack
 
@@ -558,6 +560,39 @@ TEMPLATE: tuple[TableSpec, ...] = (
                     "policy in writing",
                 ),
             ),
+            _f(
+                "incident_shift",
+                False,
+                "choice",
+                "The shift the incident happened on: day, evening, night or rotating. Blank "
+                "means unknown. Used only to group actions by shift for the outlook; no cost "
+                "depends on it, and a shift is never guessed from a work schedule.",
+                _values(Shift),
+                synonyms=(
+                    "incident shift",
+                    "shift of incident",
+                    "shift at incident",
+                    "shift worked",
+                    "shift",
+                    "tour",
+                    "watch",
+                ),
+            ),
+            _f(
+                "incident_location",
+                False,
+                "text",
+                "Where the incident happened, if the record says. It matters for anyone who "
+                "has moved since. Blank means where the assignment history, or else the "
+                "roster, puts the person on that day. No cost depends on it.",
+                synonyms=(
+                    "incident location",
+                    "incident loc",
+                    "location of incident",
+                    "incident site",
+                    "incident facility",
+                ),
+            ),
         ),
     ),
     TableSpec(
@@ -802,6 +837,61 @@ TEMPLATE: tuple[TableSpec, ...] = (
             ),
         ),
     ),
+    TableSpec(
+        "assignments",
+        "assignments.csv",
+        False,
+        "One row per stretch of time someone worked at one location on one shift. Optional: "
+        "without it, each person's time is counted where employees.csv puts them today, and "
+        "no shift is known. No cost depends on it; it is used only to count how much "
+        "staffing time each job, location and shift had, for the outlook.",
+        (
+            _f(
+                "employee_id",
+                True,
+                "text",
+                "Who. Must match employees.csv.",
+                synonyms=("emp nbr", "employee number", "emp id", "employee no", "ee id"),
+            ),
+            _f(
+                "start_date",
+                True,
+                "date",
+                "First day of the assignment.",
+                synonyms=(
+                    "assign start",
+                    "assignment start",
+                    "effective date",
+                    "eff dt",
+                    "from date",
+                    "begin date",
+                ),
+            ),
+            _f(
+                "end_date",
+                False,
+                "date",
+                "Last day of the assignment. Blank means it is current.",
+                synonyms=("assign end", "assignment end", "to date", "thru date", "through date"),
+            ),
+            _f(
+                "work_location",
+                False,
+                "text",
+                "Where. Blank means the location in employees.csv.",
+                synonyms=("location", "work loc", "site", "facility", "post", "station"),
+            ),
+            _f(
+                "shift",
+                False,
+                "choice",
+                "day, evening, night or rotating. Blank means unknown. Translate the "
+                "employer's own labels (Nights, C-watch, 2300-0700) in the mapping.",
+                _values(Shift),
+                synonyms=("shift assignment", "shift cd", "tour", "watch", "platoon"),
+            ),
+        ),
+    ),
 )
 TABLES: dict[str, TableSpec] = {t.name: t for t in TEMPLATE}
 
@@ -850,6 +940,10 @@ def template_guide() -> str:
         "a removal, and it is counted only when the separation is recorded -- either in",
         "separations.csv with linked_action_id, or as separation_date and",
         "separation_reason in employees.csv.",
+        "",
+        "Shifts: assignments.csv and the incident_shift column are optional. They let the",
+        "outlook count by shift and by where someone really was. No cost depends on them.",
+        "A blank shift is counted as unknown, and a shift is never guessed from a schedule.",
         "",
         "Dates: YYYY-MM-DD. Yes/no: Y or N. Money: plain numbers, no currency symbol needed.",
         "Never include Social Security numbers, dates of birth or home addresses.",
@@ -1304,6 +1398,11 @@ class TemplateAdapter(SourceAdapter):
         mapping's column renames, constants and code translations already applied."""
         spec, table = TABLES[name], self._table(name)
         path = directory / table.file
+        if not path.exists() and name == "assignments":
+            # Optional, and newer than every file made before it: without it each person's
+            # time is counted where the roster puts them, which the outlook says where it
+            # shows a figure. Its absence changes no cost, so it is not reported at load.
+            return []
         if not path.exists():
             self._report.add(
                 Issue(
@@ -1418,6 +1517,31 @@ class TemplateAdapter(SourceAdapter):
             name,
         )
 
+    def _shift(self, raw: str, name: str, table: str, untranslated: Counter) -> Shift:
+        """A shift, or unknown. A code the mapping does not translate is counted and reported
+        once, never a reason to set a record aside: no cost depends on the shift."""
+        try:
+            return Shift(self._choice(raw, name, table, default=str(Shift.UNKNOWN)))
+        except _RowError:
+            untranslated[raw] += 1
+            return Shift.UNKNOWN
+
+    def _report_untranslated_shifts(self, table: str, name: str, codes: Counter) -> None:
+        if not codes:
+            return
+        listed = ", ".join(f"{code!r} ({count})" for code, count in codes.most_common(10))
+        self._issue(
+            "untranslated_shift",
+            "file",
+            self._table(table).file,
+            f"{sum(codes.values())} row(s) gave a {name} the mapping does not translate, so "
+            f"their shift is unknown: {listed}. Translate these codes in the mapping's values "
+            f"for {name} (to {', '.join(s for s in Shift if s != Shift.UNKNOWN)}). No cost "
+            f"depends on the shift.",
+            name,
+            severity=Severity.WARNING,
+        )
+
     # -- sector ------------------------------------------------------------
     def _benefits_group(self, sworn: bool, occupation: str = "") -> str:
         """Which benefits multiplier loads this person's wage.
@@ -1475,6 +1599,7 @@ class TemplateAdapter(SourceAdapter):
         leave = self._load_leave(self._rows(path, "admin_leave"))
         appeals = self._load_appeals(self._rows(path, "appeals"))
         separations = self._load_separations(self._rows(path, "separations"))
+        assignments = self._load_assignments(self._rows(path, "assignments"))
 
         separations = self._complete_separations(employees, actions, separations)
 
@@ -1488,6 +1613,7 @@ class TemplateAdapter(SourceAdapter):
             leave_periods=leave,
             appeals=appeals,
             separations=separations,
+            assignments=assignments,
         )
         for issue in run_rules(data, self.org):
             if issue.rule_id == "orphan_action":
@@ -1903,6 +2029,7 @@ class TemplateAdapter(SourceAdapter):
         out: list[DisciplineAction] = []
         defaulted = 0
         defaulted_investigation: list[str] = []
+        untranslated_shifts: Counter = Counter()
         seen: set[str] = set()
         for index, row in enumerate(rows, start=2):
             action_id = row["action_id"] or f"(row {index})"
@@ -1977,6 +2104,10 @@ class TemplateAdapter(SourceAdapter):
                     written_conduct_policy=self._bool(
                         row["written_conduct_policy"], "written_conduct_policy", True
                     ),
+                    incident_shift=self._shift(
+                        row["incident_shift"], "incident_shift", "actions", untranslated_shifts
+                    ),
+                    incident_location=row["incident_location"] or None,
                 )
             except Exception as exc:  # noqa: BLE001
                 self._issue(
@@ -2014,6 +2145,39 @@ class TemplateAdapter(SourceAdapter):
                 "investigation_type",
                 severity=Severity.WARNING,
             )
+        self._report_untranslated_shifts("actions", "incident_shift", untranslated_shifts)
+        return out
+
+    def _load_assignments(self, rows: list[dict]) -> list[Assignment]:
+        """Who worked where, on which shift, and when. A row that cannot be read is reported
+        and left out; the person's time it would have placed is then counted where the
+        roster puts them. No action depends on an assignment, so none is ever blocked."""
+        out: list[Assignment] = []
+        untranslated: Counter = Counter()
+        for index, row in enumerate(rows, start=2):
+            label = f"{row['employee_id'] or '(blank)'} from {row['start_date'] or '(blank)'}"
+            try:
+                if not row["employee_id"]:
+                    raise _RowError("employee_id is blank", "employee_id")
+                out.append(
+                    Assignment(
+                        employee_id=row["employee_id"],
+                        start_date=self._date(row["start_date"], "start_date", required=True),
+                        end_date=self._date(row["end_date"], "end_date"),
+                        work_location=row["work_location"] or None,
+                        shift=self._shift(row["shift"], "shift", "assignments", untranslated),
+                    )
+                )
+            except Exception as exc:  # noqa: BLE001
+                self._issue(
+                    "unusable_assignment_row",
+                    "assignment",
+                    f"row {index}: {label}",
+                    str(exc),
+                    getattr(exc, "field_name", None),
+                    severity=Severity.WARNING,
+                )
+        self._report_untranslated_shifts("assignments", "shift", untranslated)
         return out
 
     def _load_leave(self, rows: list[dict]) -> list[AdminLeavePeriod]:
