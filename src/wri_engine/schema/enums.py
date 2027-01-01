@@ -101,6 +101,22 @@ OCCUPATION_GROUP_LABELS: dict[OccupationGroup, str] = {
 }
 
 
+class Shift(StrEnum):
+    """Which shift someone worked, for the group outlook's shift views.
+
+    Shift is never costed: no dollar depends on it. It says only which group an action and
+    a person's time belong to. `UNKNOWN` is what a record without a shift carries, and a
+    shift is never guessed from a work schedule: a 12-hour schedule says how long a shift
+    is, not whether it is worked by day or by night.
+    """
+
+    DAY = "day"
+    EVENING = "evening"
+    NIGHT = "night"
+    ROTATING = "rotating"
+    UNKNOWN = "unknown"
+
+
 class InvestigationType(StrEnum):
     SUPERVISORY = "supervisory"
     HR = "hr"

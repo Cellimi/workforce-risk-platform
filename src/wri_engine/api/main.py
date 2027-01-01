@@ -283,6 +283,7 @@ def _load_response(ctx: Ctx, report) -> dict:
             "admin_leave_periods": len(state.dataset.leave_periods),
             "appeals": len(state.dataset.appeals),
             "separations": len(state.dataset.separations),
+            "assignments": len(state.dataset.assignments),
         },
         "validation": report.as_dict(),
     }
@@ -542,6 +543,7 @@ def _preview(ctx: Ctx, mapping: dict) -> tuple[dict, bool]:
                 "admin_leave_periods": len(staged.leave_periods),
                 "appeals": len(staged.appeals),
                 "separations": len(staged.separations),
+                "assignments": len(staged.assignments),
             },
             "actions_that_would_be_excluded": report["excluded_actions"],
             "codes_to_translate": codes_to_translate(directory, mapping),

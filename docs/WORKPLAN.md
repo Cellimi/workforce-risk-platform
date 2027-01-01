@@ -68,7 +68,7 @@ Two sessions work on the engine: a chat session and a Claude Code session.
 | Phase 3, step 5: a library of starting figures for common interventions (placeholders) | Claude Code session | Done, PR #31 |
 | Phase 3, step 6: the owner's research in the library, confirmed by him; interventions aimed at chosen types of misconduct | Claude Code session | Done, `claude/library-research` |
 | Machine learning, step 1: the model rules in CLAUDE.md and `config/models.yaml` | Claude Code session | Done, PR #34 (merged 2027-01-01) |
-| Machine learning, step 2: shift and assignment fields, intake mapping, employee-years by group | Claude Code session | In progress, `claude/ml-shift-assignments` |
+| Machine learning, step 2: shift and assignment fields, intake mapping, employee-years by group | Claude Code session | Built, `claude/ml-shift-assignments`; awaiting the owner's review |
 
 ## Where things stand
 
@@ -1018,6 +1018,32 @@ It is built in six pull requests, in this order, each claimed here first:
   owner confirmed on 2027-01-01. A test holds them.
 - Nothing in the cost baseline, detection or the API changed. No dependency was added:
   scikit-learn and numpy come with the step that first uses them (step 4).
+
+### Step 2, built: shifts, assignments and staffing time by group
+
+- **The schema** gains a `Shift` (day, evening, night, rotating, unknown), an optional
+  `Assignment` history (who worked where, on which shift, from when to when), and two
+  optional fields on an action: `incident_shift` and `incident_location`. None is costed.
+- **The intake template** gains `assignments.csv` (optional) and the two action columns.
+  A client's own shift labels translate through the existing mapping, and the suggested
+  mapping recognises an assignment export by its column names. A shift code the mapping
+  does not translate loads as unknown, with one warning: it never sets an action aside,
+  because no cost depends on it. A missing assignments file is not reported at load; the
+  outlook will say, where it shows a figure, that time was counted on the current roster.
+- **`src/wri_engine/outlook/groups.py`** counts employee-years by job and location, job
+  and shift, or all three, from the assignment history (else the roster, as detection
+  does), in whole days so the order of records cannot change a figure. It places each
+  action in its group by the day it happened, and says where each part came from. It
+  hides a job's shift views when there is no shift data, or when more of its actions have
+  an unknown shift than `outlook_shift_unknown_max_share` allows.
+- **Not a cent moved.** Every cost line, total and load issue for both synthetic datasets,
+  through the county adapter and the template adapter in both sectors, in base, low and
+  high modes, is identical to `main` before this step. A test adds shifts, incident
+  locations and an assignment history to the template files and checks the same.
+  Detection is unchanged: it still counts time on the roster.
+- The `classifications` table the spec lists with these fields belongs to the classifier,
+  and comes in step 4. The county adapter reads shifts once the generator writes them
+  (step 3).
 
 **Open decisions for the owner** (from the spec):
 
