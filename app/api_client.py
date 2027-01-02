@@ -380,9 +380,9 @@ class EngineClient:
             files=[("files", (name, data, "application/octet-stream")) for name, data in files],
         ).json()
 
-    # -- the classifier: proposed codes for a person to approve --------------
-    def classification_queue(self, limit: int = 200) -> dict:
-        return self._request("GET", "/classification/queue", params={"limit": limit}).json()
+    # -- the classifier: the codes it gave, for a person to check if they wish --
+    def classification_codes(self, limit: int = 200) -> dict:
+        return self._request("GET", "/classification/codes", params={"limit": limit}).json()
 
     def classification_decide(self, decisions: list[dict]) -> dict:
         return self._request(

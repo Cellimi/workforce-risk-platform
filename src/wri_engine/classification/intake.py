@@ -1,4 +1,4 @@
-"""The classifier between upload and commit: which records it reads, and what it proposes.
+"""The classifier at intake: which records it reads, and the code it gives each.
 
 **Which records.** A discipline record goes to the classifier only when the client's
 export says what happened in words (a mapped `narrative` column, or a decision letter in
@@ -6,15 +6,21 @@ the engagement's `letters/` folder) **and** its misconduct code does not already
 to one of the twelve categories. A code the mapping gives always wins (the owner's spec).
 An export with no words mapped loads exactly as it did before the classifier existed.
 
-**What it proposes with.** The keyword rules, until a model trained on this client's own
-coded records has beaten them on records it did not see (`evaluate.py`). The latest model
-that did is used; one that did not is kept with its results and never used.
+**What codes it, and what the code does.** The keyword rules, until a model trained on this
+client's own coded records has beaten them on records it did not see (`evaluate.py`); the
+latest model that did is used, and one that did not is kept with its results and never
+used. **Its code is the record's code, and the action is costed under it at once** (the
+owner's decision of 2027-01-02): no person has to approve it. A person may check and
+correct any of them (`review.py`), and a correction wins from then on.
 
-**What each record shows the reviewer.** The proposed category and subtype, its score, the
-words it rested on, any secondary charges, the export's own dates and penalty, and what
-each letter states (charge, dates, penalty, days), each beside the words it was read from.
-A letter that could not be read (a scan) is listed with the reason, and the record goes to
-a person to read.
+**Text that fits none of the twelve** (theft, say) is costed under **Unclassified**, a
+category of its own, never forced into one of the twelve. So is a record whose only words
+were in a letter that could not be read. Nothing is left out of the figures for want of a
+code, and the intake report says how many actions were coded each way.
+
+**What each record shows whoever checks it.** The code, its subtype and score, the words it
+rested on, any secondary charges, the export's own dates and penalty, and what each letter
+states (charge, dates, penalty, days), each beside the words it was read from.
 
 Letters are matched to a record by file name (the action id, as in `A00123.pdf`) or, where
 the name says nothing, by the one action id the letter's text contains. A letter that
@@ -31,18 +37,15 @@ from pathlib import Path
 from wri_engine.classification.evaluate import Comparison, compare, split
 from wri_engine.classification.letter_facts import LetterFacts, read_letter
 from wri_engine.classification.model import Example, TrainedModel
-from wri_engine.classification.review import (
-    Decision,
-    DecisionBook,
-    Standing,
-    auto_decision,
-    standings,
-)
 from wri_engine.classification.rules import NEEDS_REVIEW, KeywordRules, Proposal
 from wri_engine.classification.text import READABLE_SUFFIXES, Extracted, extract
 from wri_engine.model_settings import HOLDOUT_SHARE, MIN_TRAINING_EXAMPLES, ModelSettings
 
 LETTERS_DIR = "letters"
+#: Where a record goes when its words fit none of the twelve categories: a category of its
+#: own, costed and counted like any other, so no cost is dropped for want of a code.
+UNCLASSIFIED = "unclassified"
+UNCLASSIFIED_LABEL = "Unclassified"
 MODELS_DIR = "models"
 MAX_LETTERS = 5000
 
@@ -145,7 +148,7 @@ class Proposer:
     def id(self) -> str:
         return self.model.proposer_id if self.model else self.rules.proposer_id
 
-    def propose(self, case: CaseText) -> Proposal:
+    def propose(self, case: CaseText, exclude: frozenset[str] = frozenset()) -> Proposal:
         text = case.text
         if not text.strip():
             return Proposal(
@@ -160,16 +163,16 @@ class Proposer:
                 else "There are no words to read.",
             )
         if self.model is not None:
-            return self.model.propose(text, self.rules)
-        return self.rules.propose(text)
+            return self.model.propose(text, self.rules, exclude)
+        return self.rules.propose(text, exclude)
 
     def describe(self) -> dict:
         if self.model is None:
             return {
                 "proposer": self.id,
                 "kind": "keyword rules",
-                "note": "The keyword rules propose until a model trained on this client's "
-                "own coded records beats them on records it did not see.",
+                "note": "The keyword rules code the records until a model trained on this "
+                "client's own coded records beats them on records it did not see.",
             }
         meta = self.model.meta
         return {
@@ -230,7 +233,7 @@ def train_for_client(
         raise ValueError(
             f"{len(examples)} coded records with words to learn from; at least {needed} are "
             f"needed before a model is trained ({MIN_TRAINING_EXAMPLES}). The keyword rules "
-            f"go on proposing."
+            f"go on coding the records."
         )
     learn, held = split(examples, float(settings.value(HOLDOUT_SHARE)), seed)
     result = compare(learn, held, seed=seed, trained_on=trained_on, rules=rules)
@@ -242,56 +245,25 @@ def train_for_client(
 
 
 # ---------------------------------------------------------------------------
-# proposals and the queue
+# what the machine coded
 # ---------------------------------------------------------------------------
+def assigned(proposal: Proposal) -> str:
+    """The category an action is costed under: the proposal's, or Unclassified."""
+    return UNCLASSIFIED if proposal.category == NEEDS_REVIEW else proposal.category
+
+
 @dataclass(frozen=True)
-class QueueItem:
+class Coded:
+    """One record the classifier coded, with what it rested on."""
+
     case: CaseText
     proposal: Proposal
-    why: str
+
+    @property
+    def category(self) -> str:
+        return assigned(self.proposal)
 
 
-@dataclass(frozen=True)
-class Proposals:
-    queue: tuple[QueueItem, ...]
-    auto: tuple[Decision, ...]
-    standings: dict[str, Standing]
-    proposer: dict
-
-
-def propose(
-    cases: list[CaseText],
-    proposer: Proposer,
-    book: DecisionBook,
-    settings: ModelSettings,
-    categories: list[str],
-    decided_at: str,
-) -> Proposals:
-    """Propose a code for each record still waiting. Records whose category has met the
-    auto-accept bar come back as decisions; every other record goes to the queue."""
-    everything = book.everything()
-    table = standings(everything, proposer.id, [*categories, NEEDS_REVIEW], settings)
-    queue, auto = [], []
-    for case in cases:
-        proposal = proposer.propose(case)
-        decision = (
-            None
-            if case.unreadable
-            else auto_decision(
-                case.action_id, case.fingerprint, proposal, table.get(proposal.category), decided_at
-            )
-        )
-        if decision is not None:
-            auto.append(decision)
-            continue
-        standing = table.get(proposal.category)
-        why = (
-            "A letter for this record could not be read, so a person reads it."
-            if case.unreadable
-            else standing.reason
-            if standing
-            else "This category has no record under review yet."
-        )
-        queue.append(QueueItem(case, proposal, why))
-    queue.sort(key=lambda q: (q.proposal.score, q.case.action_id))
-    return Proposals(tuple(queue), tuple(auto), table, proposer.describe())
+def lowest_score_first(coded: list[Coded]) -> list[Coded]:
+    """The order to check them in: the codes the classifier was least sure of first."""
+    return sorted(coded, key=lambda c: (c.proposal.score, c.case.action_id))

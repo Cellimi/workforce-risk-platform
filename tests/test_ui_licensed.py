@@ -308,7 +308,7 @@ def test_a_client_reader_sees_only_what_their_role_allows(server):
     options = at.sidebar.radio[0].options
     assert "Drill-down" not in options
     assert "Load data" not in options
-    assert "Code review" not in options
+    assert "Check codes" not in options
     assert "Your role: Client reader" in [c.value for c in at.sidebar.caption]
     at = go(at, "Executive summary")
     assert "The engagement lead loads it" in texts(at)
@@ -1171,8 +1171,9 @@ def test_starting_from_the_library_fills_the_form_and_marks_the_placeholders(tmp
         STATE._appraisals = None
 
 
-def test_a_proposed_code_is_approved_on_the_code_review_page(server, tmp_path):
-    """The classifier's proposals wait for a person; saving one takes it off the queue."""
+def test_a_code_the_classifier_gave_is_corrected_on_the_check_codes_page(server, tmp_path):
+    """Every code is costed at once; a person's check is optional, and a saved correction
+    takes that record off the unchecked list."""
     import httpx
 
     from classifier_fixture import narrated_template, template_files
@@ -1199,14 +1200,14 @@ def test_a_proposed_code_is_approved_on_the_code_review_page(server, tmp_path):
     assert response.status_code == 200, response.text
 
     at = sign_in(open_app(url), OWNER)
-    at = go(at, "Code review")
+    at = go(at, "Check codes")
     assert not at.exception
-    waiting = int(metric(at, "Waiting for a code"))
-    assert waiting > 0
-    assert "Every code here is a proposal for a person to approve" in texts(at)
+    unchecked = int(metric(at, "Unchecked codes"))
+    assert unchecked > 0 and int(metric(at, "Unclassified")) > 0
+    assert "the classifier coded the record from its words" in texts(at)
     labelled(at.selectbox, "Category").set_value("tardiness")
     at = at.run()
-    labelled(at.button, "Save this code").click()
+    labelled(at.button, "Save this check").click()
     at = at.run()
     assert not at.exception
-    assert int(metric(at, "Waiting for a code")) == waiting - 1
+    assert int(metric(at, "Unchecked codes")) == unchecked - 1

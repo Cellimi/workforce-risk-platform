@@ -8,8 +8,9 @@ the normalized words the keyword rules and the trained model both read.
 * **A Word file** (.docx) is read from its document part, paragraph by paragraph, table
   cells included. Nothing in it is run.
 * **A PDF** is read for the text it carries. A scanned letter carries none: it is not
-  guessed at. It goes to a person to read, and the queue says why (version 1 reads no
-  images, as the owner's spec says).
+  guessed at: it is reported, with the reason, and the record is coded from whatever
+  other words it has, or as "Unclassified" if none (version 1 reads no images, as the
+  owner's spec says).
 
 What comes out is the client's material. It is read at intake, used to propose a code, and
 never written to the database (CLAUDE.md rule 12).
@@ -60,7 +61,7 @@ def extract(name: str, content: bytes) -> Extracted:
                     name,
                     "",
                     False,
-                    "the PDF carries no text, so it is probably a scan; a person reads it",
+                    "the PDF carries no text, so it is probably a scan",
                 )
         elif suffix == "txt":
             text = content.decode("utf-8", errors="replace")

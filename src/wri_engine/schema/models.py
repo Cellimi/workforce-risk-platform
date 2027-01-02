@@ -82,6 +82,10 @@ class DisciplineAction(CanonicalModel):
     decision_date: date
     misconduct_category: str
     misconduct_subtype: str
+    #: Who gave the misconduct code when the export did not: "classifier" (coded from the
+    #: record's words) or "person" (a person's check of the classifier's code). None when
+    #: the export's own code was used. Never costed.
+    misconduct_coded_by: str | None = None
     action_type: ActionType
     suspension_days: int = Field(default=0, ge=0)
     suspension_start_date: date | None = None

@@ -1,10 +1,12 @@
-"""The classifier (the owner's machine learning spec, step 4).
+"""The classifier (the owner's machine learning spec, step 4, as he changed it 2027-01-02).
 
-Accepted when the trained model beats the keyword rules on the held-out set, and no code is
-committed without a person's approval or the auto-accept bar. Also: the words are read from
-CSV columns, Word files and text PDFs, and a scan goes to a person; a code the client's
-mapping gives beats the model; three categories always go to a person; a decision is kept
-in the engagement's folder, never the database; the evidence is for record-level roles only.
+Accepted when the trained model beats the keyword rules on the held-out set. Every record
+whose export gives no standard code is coded from its words and costed at once, with no
+person in the loop; text that fits none of the twelve is costed as Unclassified. Also: the
+words are read from CSV columns, Word files and text PDFs, and a scan is reported; a code
+the client's mapping gives beats the model; a person may correct a code, and the correction
+is kept in the engagement's folder, never the database; the words are shown to record-level
+roles only.
 """
 
 from __future__ import annotations
@@ -22,19 +24,20 @@ from test_accounts_engagements import ANALYST, CLIENT, LEAD, Installation
 from wri_engine.api.state import EngineState
 from wri_engine.classification.evaluate import compare, score, split, synthetic_examples
 from wri_engine.classification.intake import (
+    UNCLASSIFIED,
+    UNCLASSIFIED_LABEL,
     CaseText,
     Letter,
+    assigned,
     current_proposer,
     keep_model,
     models_in,
-    propose,
     read_letters,
 )
 from wri_engine.classification.letter_facts import read_letter
 from wri_engine.classification.model import HYPERPARAMETERS, TrainedModel, train
 from wri_engine.classification.review import (
     APPROVED,
-    AUTO_ACCEPTED,
     CORRECTED,
     FILE_NAME,
     Decision,
@@ -98,24 +101,85 @@ def test_the_trained_model_beats_the_rules_on_the_held_out_set(comparison):
     # Per category, not overall: each category is scored on its own.
     model = {c.category: c for c in comparison.model.by_category}
     assert set(model) >= {"attendance_awol", "use_of_force", NEEDS_REVIEW}
-    assert model[NEEDS_REVIEW].recall == 1.0  # theft and ethics go to a person
+    assert model[NEEDS_REVIEW].recall == 1.0  # theft and ethics are never forced into one
 
 
-def test_no_code_is_committed_without_approval_or_the_bar(tmp_path):
+def test_every_record_without_a_standard_code_is_coded_from_its_words_and_costed(tmp_path):
+    """The owner's decision of 2027-01-02: no code waits for a person."""
     state, legacy = _state(tmp_path)
-    queue = state.proposals.queue
-    waiting = {q.case.action_id for q in queue}
-    assert waiting and waiting <= set(legacy)
-    costed = {a.action_id for a in state.dataset.actions}
-    assert not waiting & costed
+    coded = {c.case.action_id: c for c in state.coded}
+    assert coded and set(coded) <= set(legacy)
+    actions = {a.action_id: a for a in state.dataset.actions}
+    assert set(coded) <= set(actions)
+    # Nothing blocks one for its code. (The generator plants other faults, such as an
+    # action naming an employee who is not on file, and those block as they always did.)
+    about_code = {
+        a
+        for i in state.report.issues
+        if i.field == "misconduct_category" and i.blocks_action_ids
+        for a in i.blocks_action_ids
+    }
+    assert not set(coded) & about_code
+    costed = state.run().by_action()
+    assert len(set(coded) & set(costed)) > 150
+    for action_id, item in coded.items():
+        assert actions[action_id].misconduct_category == item.category
+        assert actions[action_id].misconduct_coded_by == "classifier"
+        if action_id in costed:
+            assert costed[action_id].dimensions["misconduct_coded_by"] == "classifier"
     report = state.report.as_dict()
-    assert report["counts_by_rule"]["awaiting_code_review"] == len(waiting)
-    assert waiting <= set(state.report.blocked_action_ids)
-    # Nothing was accepted without a person: no decision has been made yet.
+    assert report["counts_by_rule"]["coded_by_classifier"] == 1
+    assert "awaiting_code_review" not in report["counts_by_rule"]
+    # No person was asked, and nothing was written on anyone's behalf.
     assert DecisionBook(tmp_path / "classification").everything() == []
-    # The queue starts with what the proposer is least sure of.
-    scores = [q.proposal.score for q in queue]
-    assert scores == sorted(scores)
+    # The keyword rules, with no model yet, get most of them right on synthetic notes.
+    truth = {a: (UNCLASSIFIED if c == NEEDS_REVIEW else c) for a, c in legacy.items()}
+    right = sum(item.category == truth[a] for a, item in coded.items())
+    assert right / len(coded) > 0.7
+    # Actions whose code the export gave say nothing about the classifier.
+    mapped = [a for a in actions.values() if a.action_id not in coded]
+    assert all(a.misconduct_coded_by is None for a in mapped)
+    assert all(
+        "misconduct_coded_by" not in costed[a.action_id].dimensions
+        for a in mapped
+        if a.action_id in costed
+    )
+
+
+def test_text_that_fits_no_category_is_costed_as_unclassified(tmp_path):
+    state, _ = _state(tmp_path)
+    unclassified = [c for c in state.coded if c.category == UNCLASSIFIED]
+    assert unclassified
+    assert state.org.misconduct_categories[UNCLASSIFIED].label == UNCLASSIFIED_LABEL
+    report = state.report.as_dict()
+    assert report["counts_by_rule"]["unclassified_by_classifier"] == 1
+    # Kept out of the "custom category" warning, which asks for a mapping that cannot exist.
+    assert UNCLASSIFIED not in {
+        i["entity_id"] for i in report["issues"] if i["rule_id"] == "custom_misconduct_category"
+    }
+    run = state.run()
+    costed = [ac for ac in run.action_costs if ac.dimensions["misconduct_category"] == UNCLASSIFIED]
+    assert len(costed) == len(unclassified)
+    assert all(ac.dimensions["misconduct_category_label"] == "Unclassified" for ac in costed)
+    assert sum(ac.net for ac in costed) > 0
+
+
+def test_use_of_force_is_never_given_to_someone_who_is_not_sworn(tmp_path, comparison):
+    text = "Deputy used excessive force on an inmate during the cell extraction."
+    rules = KeywordRules()
+    assert rules.propose(text).category == "use_of_force"
+    assert rules.propose(text, frozenset({"use_of_force"})).category != "use_of_force"
+    model = comparison.trained
+    assert model.propose(text, rules).category == "use_of_force"
+    assert model.propose(text, rules, frozenset({"use_of_force"})).category != "use_of_force"
+    # And in a load: no action the classifier coded is refused by the sworn-only check.
+    state, _ = _state(tmp_path)
+    refused = {
+        i["entity_id"]
+        for i in state.report.as_dict()["issues"]
+        if i["rule_id"] == "sworn_only_category_misapplied"
+    }
+    assert not refused & {c.case.action_id for c in state.coded}
 
 
 # ---------------------------------------------------------------------------
@@ -166,19 +230,10 @@ def test_a_scan_is_not_guessed_at(tmp_path):
     bomb.close()
     assert not extract("x.docx", buffer.getvalue()).readable
 
-    # A record whose only letter is a scan goes to a person, with the reason.
+    # A record whose only letter is a scan is costed as Unclassified, and says why.
     case = CaseText("A1", "", "", (Letter("A1.pdf", extracted, None),))
-    proposals = propose(
-        [case],
-        current_proposer(None),
-        DecisionBook(),
-        load_model_settings(),
-        sorted(default_org_config().misconduct_categories),
-        "2027-01-02T00:00:00+00:00",
-    )
-    (item,) = proposals.queue
-    assert item.proposal.category == NEEDS_REVIEW and "scan" in item.proposal.reason
-    assert "could not be read" in item.why
+    proposal = current_proposer(None).propose(case)
+    assert assigned(proposal) == UNCLASSIFIED and "scan" in proposal.reason
 
 
 def test_letters_are_matched_by_name_or_by_the_one_id_they_name(tmp_path):
@@ -296,13 +351,13 @@ def test_a_model_trained_on_too_few_records_does_not_beat_the_rules(synthetic):
 
 
 # ---------------------------------------------------------------------------
-# the review queue
+# where a code comes from, and a person's check
 # ---------------------------------------------------------------------------
 def test_a_code_the_mapping_gives_beats_the_model(tmp_path):
     state, legacy = _state(tmp_path)
-    waiting = {q.case.action_id for q in state.proposals.queue}
+    coded = {c.case.action_id for c in state.coded}
     mapped = [a for a in state.dataset.actions if a.action_id not in legacy]
-    assert mapped and not {a.action_id for a in mapped} & waiting
+    assert mapped and not {a.action_id for a in mapped} & coded
     # The client's own coded records, with their words, are what its model learns from.
     assert len(state.labelled) == len(mapped) and {e.source for e in state.labelled} == {
         "client_code"
@@ -324,36 +379,41 @@ def test_words_alone_change_nothing(tmp_path, org, assumptions):
     for name in ("with", "without"):
         state = EngineState(default_source=tmp_path / name)
         state.load()
-        assert state.proposals is None
+        assert state.coded == []
         totals.append(_total(state))
     assert totals[0] == totals[1]
 
 
-def test_approving_a_code_costs_the_action_and_is_kept_in_the_engagement_folder(tmp_path):
+def test_a_person_may_correct_a_code_and_the_correction_is_kept(tmp_path):
     state, _ = _state(tmp_path)
     before = _total(state)
-    item = next(q for q in state.proposals.queue if q.proposal.category == "tardiness")
+    item = next(c for c in state.coded if c.category == "tardiness")
     decision = Decision(
         action_id=item.case.action_id,
         text_fingerprint=item.case.fingerprint,
         proposal=item.proposal.as_dict(),
-        category="tardiness",
-        subtype=item.proposal.subtype,
+        category="attendance_awol",
+        subtype=None,
         secondary=(),
-        how=APPROVED,
+        how=CORRECTED,
         decided_by="Analyst (analyst@firm.example)",
         decided_at="2027-01-02T10:00:00+00:00",
     )
     state.decide([decision])
     action = next(a for a in state.dataset.actions if a.action_id == item.case.action_id)
-    assert action.misconduct_category == "tardiness"
-    assert item.case.action_id not in {q.case.action_id for q in state.proposals.queue}
-    assert _total(state) > before
+    assert action.misconduct_category == "attendance_awol"
+    assert action.misconduct_coded_by == "person"
+    assert item.case.action_id not in {c.case.action_id for c in state.coded}
+    # The action was costed before and after: a correction moves it, it adds nothing.
+    assert _total(state) == before
+    # The correction teaches this client's model; the classifier's own codes never do.
+    assert [e.source for e in state.labelled if e.text == item.case.text] == ["review"]
+    assert "classifier" not in {e.source for e in state.labelled}
     file = tmp_path / "classification" / FILE_NAME
     line = json.loads(file.read_text().splitlines()[0])
     assert line["decided_by"].startswith("Analyst") and line["proposal"]["evidence"]
 
-    # New words for the same record send it back to the queue.
+    # New words for the same record: the classifier codes it again.
     path = tmp_path / "source" / "actions.csv"
     rows = _rows(path)
     for row in rows:
@@ -364,19 +424,19 @@ def test_approving_a_code_costs_the_action_and_is_kept_in_the_engagement_folder(
         writer.writeheader()
         writer.writerows(rows)
     state.load()
-    assert item.case.action_id in {q.case.action_id for q in state.proposals.queue}
+    assert item.case.action_id in {c.case.action_id for c in state.coded}
 
 
-def _reviewed(category: str, n: int, right: int, proposer: str = RULES) -> list[Decision]:
+def _checked(category: str, n: int, kept: int, proposer: str = RULES) -> list[Decision]:
     return [
         Decision(
             action_id=f"R{category}{i}",
             text_fingerprint="x",
             proposal={"category": category, "proposer": proposer},
-            category=category if i < right else "policy_violation",
+            category=category if i < kept else "policy_violation",
             subtype=None,
             secondary=(),
-            how=APPROVED if i < right else CORRECTED,
+            how=APPROVED if i < kept else CORRECTED,
             decided_by="someone",
             decided_at="2027-01-02",
         )
@@ -384,50 +444,29 @@ def _reviewed(category: str, n: int, right: int, proposer: str = RULES) -> list[
     ]
 
 
-def test_a_category_skips_review_only_once_it_has_met_the_bar():
-    settings = load_model_settings()
-    table = standings(
-        _reviewed("tardiness", 50, 48)
-        + _reviewed("attendance_awol", 49, 49)
-        + _reviewed("insubordination", 60, 56)
-        + _reviewed("drug_alcohol", 80, 80)
-        + _reviewed("vehicle_misuse", 60, 60, proposer="model:abc"),
-        RULES,
-        ["tardiness", "attendance_awol", "insubordination", "drug_alcohol", "vehicle_misuse"],
-        settings,
-    )
-    assert table["tardiness"].auto_accept  # 96% on 50
-    assert not table["attendance_awol"].auto_accept  # 49 examples
-    assert not table["insubordination"].auto_accept  # 93%
-    assert not table["drug_alcohol"].auto_accept  # always a person
-    assert not table["vehicle_misuse"].auto_accept  # another proposer's record
-
-
-def test_codes_accepted_by_the_bar_are_kept_as_such_and_never_count_towards_it(tmp_path):
+def test_how_the_codes_held_up_is_counted_per_category_and_gates_nothing(tmp_path):
+    table = {
+        s.category: s
+        for s in standings(
+            _checked("tardiness", 10, 9)
+            + _checked("drug_alcohol", 4, 2)
+            + _checked("vehicle_misuse", 6, 6, proposer="model:abc"),
+            RULES,
+            ["tardiness", "drug_alcohol", "vehicle_misuse", "insubordination"],
+        )
+    }
+    assert table["tardiness"].precision == 0.9
+    assert table["drug_alcohol"].precision == 0.5
+    assert "vehicle_misuse" not in table  # another proposer's record
+    assert "insubordination" not in table  # nobody checked one
+    # A poor record changes nothing: every code is still costed.
     state, _ = _state(tmp_path)
-    book = DecisionBook(tmp_path / "classification")
-    book.add(_reviewed("tardiness", 50, 50) + _reviewed("drug_alcohol", 60, 60))
+    coded = {c.case.action_id for c in state.coded}
+    DecisionBook(tmp_path / "classification").add(_checked("drug_alcohol", 50, 0))
     state.dataset = None
     state.load()
-    auto = [d for d in book.everything() if d.how == AUTO_ACCEPTED]
-    assert auto and {d.category for d in auto} == {"tardiness"}
-    assert all(d.decided_by == "auto-accept" for d in auto)
-    queued = {q.proposal.category for q in state.proposals.queue}
-    assert "tardiness" not in queued
-    costed = {a.action_id: a for a in state.dataset.actions}
-    assert all(costed[d.action_id].misconduct_category == "tardiness" for d in auto)
-    reviewed = standings(book.everything(), RULES, ["tardiness"], load_model_settings())
-    assert reviewed["tardiness"].reviewed == 50
-
-
-def test_drug_alcohol_force_and_harassment_always_go_to_a_person(tmp_path):
-    state, _ = _state(tmp_path)
-    book = DecisionBook(tmp_path / "classification")
-    for category in ("drug_alcohol", "use_of_force", "harassment_violence"):
-        book.add(_reviewed(category, 100, 100))
-    state.dataset = None
-    state.load()
-    assert not [d for d in book.everything() if d.how == AUTO_ACCEPTED]
+    assert {c.case.action_id for c in state.coded} == coded
+    assert coded <= {a.action_id for a in state.dataset.actions}
 
 
 def test_a_client_model_is_trained_only_on_enough_records_and_kept_with_its_results(
@@ -453,6 +492,11 @@ def test_a_client_model_is_trained_only_on_enough_records_and_kept_with_its_resu
     assert kept.meta["engine_version"] and kept.meta["test"]["held_out_records"] > 0
     assert kept.meta["adopted"] == result.model_beats_rules
     assert "classifier_min_training_examples" in kept.meta["unreviewed_settings"]
+    # Whichever codes the records now, every one is costed.
+    assert {c.case.action_id for c in state.coded} <= {a.action_id for a in state.dataset.actions}
+    assert state.proposer.model is (kept if result.model_beats_rules else None) or (
+        result.model_beats_rules and state.proposer.id == kept.proposer_id
+    )
     # Kept again, a second file: nothing is ever replaced.
     keep_model(tmp_path / "classification", result.trained)
     assert len(models_in(tmp_path / "classification")) == 2
@@ -509,13 +553,13 @@ def site(tmp_path):
     )
     assert sent.status_code == 200, sent.text
     preview = site.http.put(f"{site.base}/intake/mapping", json={"mapping": {}}, headers=lead)
-    assert preview.json()["codes_awaiting_review"] > 0
+    assert preview.json()["codes_by_classifier"] > 0
     assert site.http.post(f"{site.base}/intake/commit", headers=lead).status_code == 200
     return site
 
 
-def test_the_queue_is_for_record_level_roles_only(site):
-    url = f"{site.base}/classification/queue"
+def test_the_codes_and_their_words_are_for_record_level_roles_only(site):
+    url = f"{site.base}/classification/codes"
     assert site.http.get(url, headers=site.auth(CLIENT)).status_code == 403
     assert (
         site.http.get(f"{site.base}/classification/status", headers=site.auth(CLIENT)).status_code
@@ -530,16 +574,19 @@ def test_the_queue_is_for_record_level_roles_only(site):
         == 403
     )
     body = site.http.get(url, headers=site.auth(ANALYST)).json()
-    assert body["awaiting"] > 0 and body["items"]
-    assert "classifier_auto_accept_min_precision" in body["unreviewed_settings"]
+    assert body["coded"] > 0 and body["items"] and body["unclassified"] > 0
+    scores = [i["proposal"]["score"] for i in body["items"]]
+    assert scores == sorted(scores)  # the least certain first
+    assert "classifier_holdout_share" in body["unreviewed_settings"]
+    assert UNCLASSIFIED in {c["id"] for c in body["categories"]}
 
 
 def test_a_letter_is_read_and_the_analyst_never_sees_a_real_employee_id(site):
     def item(who):
-        queue = site.http.get(
-            f"{site.base}/classification/queue", params={"limit": 2000}, headers=site.auth(who)
+        listed = site.http.get(
+            f"{site.base}/classification/codes", params={"limit": 2000}, headers=site.auth(who)
         ).json()
-        return next(i for i in queue["items"] if i["action_id"] == site.letter_action)
+        return next(i for i in listed["items"] if i["action_id"] == site.letter_action)
 
     mine = item(ANALYST)
     (letter,) = mine["letters"]
@@ -552,8 +599,8 @@ def test_a_letter_is_read_and_the_analyst_never_sees_a_real_employee_id(site):
 
 def test_a_decision_through_the_api_is_checked_then_kept(site, tmp_path):
     url, headers = f"{site.base}/classification/decisions", site.auth(ANALYST)
-    queue = site.http.get(f"{site.base}/classification/queue", headers=headers).json()
-    first = queue["items"][0]
+    listed = site.http.get(f"{site.base}/classification/codes", headers=headers).json()
+    first = listed["items"][0]
     refused = [
         {"action_id": "nope", "category": "tardiness"},
         {"action_id": first["action_id"], "category": NEEDS_REVIEW},
@@ -576,10 +623,17 @@ def test_a_decision_through_the_api_is_checked_then_kept(site, tmp_path):
     )
     assert made.status_code == 200, made.text
     assert made.json()["corrected"] == 1
-    assert made.json()["still_awaiting"] == queue["awaiting"] - 1
+    assert made.json()["still_unchecked"] == listed["coded"] - 1
     file = tmp_path / "engagements" / site.engagement / "classification" / FILE_NAME
     line = json.loads(file.read_text().splitlines()[-1])
     assert line["custom"] and line["how"] == CORRECTED and ANALYST[0] in line["decided_by"]
+    second = listed["items"][1]
+    confirmed = site.http.post(
+        url,
+        json={"decisions": [{"action_id": second["action_id"], "category": second["category"]}]},
+        headers=headers,
+    )
+    assert confirmed.status_code == 200 and confirmed.json()["approved"] == 1
     # The client's words stay with the client's files, never in the database.
     assert first["narrative"]
     assert first["narrative"].encode() not in (tmp_path / "wri.db").read_bytes()
@@ -597,12 +651,18 @@ def test_training_is_for_the_engagement_lead_and_is_refused_below_the_minimum(si
     assert status["proposer"]["kind"] == "keyword rules" and status["models"] == []
 
 
-def test_the_classifier_never_enters_a_baseline_figure_it_was_not_approved_for(site):
-    """Before any decision, the summary counts only the actions with a mapped code."""
+def test_every_action_is_in_the_figures_whether_or_not_anyone_checked_its_code(site):
     summary = site.http.get(f"{site.base}/costs/summary", headers=site.auth(LEAD)).json()
     validation = site.http.get(f"{site.base}/datasets/validation", headers=site.auth(LEAD)).json()
-    assert validation["counts_by_rule"]["awaiting_code_review"] > 0
+    assert validation["counts_by_rule"]["coded_by_classifier"] == 1
+    assert "awaiting_code_review" not in validation["counts_by_rule"]
     assert summary["actions_costed"] == validation["actions_costed"]
+    listed = site.http.get(
+        f"{site.base}/costs/actions", params={"limit": 2000}, headers=site.auth(LEAD)
+    ).json()
+    by = {a["action_id"]: a.get("misconduct_coded_by") for a in listed["actions"]}
+    assert by[site.letter_action] == "classifier"
+    assert sum(v == "classifier" for v in by.values()) > 150
 
 
 def test_one_engagements_decisions_never_reach_another(site, tmp_path):
@@ -618,8 +678,8 @@ def test_one_engagements_decisions_never_reach_another(site, tmp_path):
     )
     site.http.put(f"/engagements/{other}/intake/mapping", json={"mapping": {}}, headers=lead)
     site.http.post(f"/engagements/{other}/intake/commit", headers=lead)
-    queue = site.http.get(f"{site.base}/classification/queue", headers=lead).json()
-    first = queue["items"][0]["action_id"]
+    listed = site.http.get(f"{site.base}/classification/codes", headers=lead).json()
+    first = listed["items"][0]["action_id"]
     made = site.http.post(
         f"{site.base}/classification/decisions",
         json={"decisions": [{"action_id": first, "category": "tardiness"}]},
@@ -627,6 +687,6 @@ def test_one_engagements_decisions_never_reach_another(site, tmp_path):
     )
     assert made.status_code == 200
     theirs = site.http.get(
-        f"/engagements/{other}/classification/queue", params={"limit": 2000}, headers=lead
+        f"/engagements/{other}/classification/codes", params={"limit": 2000}, headers=lead
     ).json()
     assert first in {i["action_id"] for i in theirs["items"]}

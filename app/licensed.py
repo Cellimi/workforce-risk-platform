@@ -231,7 +231,7 @@ def pages() -> list[str]:
         return ["Engagement"]
     out = ["Executive summary", "Cost matrix", "Patterns"]
     if can("view_records"):
-        out += ["Interventions", "Drill-down", "Code review"]
+        out += ["Interventions", "Drill-down", "Check codes"]
     out += ["Assumptions", "Data quality"]
     if can("manage_data"):
         out.append("Load data")
@@ -1063,11 +1063,11 @@ def _step_preview(api: EngineClient, mapping: dict) -> None:
         help="Excluded from every total because a blocking problem makes their cost untrustworthy.",
     )
     cells[3].metric(
-        "Codes to review",
-        preview.get("codes_awaiting_review", 0),
+        "Coded by the classifier",
+        preview.get("codes_by_classifier", 0),
         help="Actions whose code is blank or not a standard category but whose words were "
-        "read: the classifier proposes a code, and each waits on the Code review page, "
-        "uncosted, until a person approves one.",
+        "read: the classifier codes each from its words, and it is costed under that code. "
+        "Any of them can be checked and corrected on the Check codes page.",
     )
     cells[4].metric("Warnings", report["warnings"])
 
@@ -1112,35 +1112,39 @@ def _step_preview(api: EngineClient, mapping: dict) -> None:
 
 
 # ---------------------------------------------------------------------------
-# code review: the classifier's proposals, for a person to approve
+# check codes: what the classifier coded, for a person to check if they wish
 # ---------------------------------------------------------------------------
 def _pct(value) -> str:
     return "-" if value is None else f"{value:.0%}"
 
 
-def code_review_page(api: EngineClient) -> None:
+def check_codes_page(api: EngineClient) -> None:
     header(
-        "Code review",
-        "Misconduct codes the classifier proposed from a record's words, for a person to "
-        "approve or correct. Lowest confidence first.",
+        "Check codes",
+        "Misconduct codes the classifier gave from a record's words, where the export had no "
+        "standard code. Each is already costed under its code; checking is optional. The "
+        "least certain first.",
     )
-    queue = api.classification_queue(limit=50)
-    st.caption(queue["note"])
-    if queue["unreviewed_settings"]:
+    coded = api.classification_codes(limit=50)
+    st.caption(coded["note"])
+    if coded["unreviewed_settings"]:
         st.warning(
-            "Settings not yet reviewed by the owner: " + ", ".join(queue["unreviewed_settings"])
+            "Settings not yet reviewed by the owner: " + ", ".join(coded["unreviewed_settings"])
         )
-    proposer = queue.get("proposer") or api.classification_status()["proposer"]
-    st.markdown(f"**Proposing:** {proposer['kind']}")
-    st.metric("Waiting for a code", queue["awaiting"])
-    if not queue["items"]:
-        st.info("No action is waiting for a code.")
-    categories = {c["id"]: c for c in queue["categories"]}
-    labels = {c["id"]: c["label"] for c in queue["categories"]}
-    for item in queue["items"]:
-        proposal = item["proposal"]
-        title = labels.get(proposal["category"], "Needs review")
-        with st.expander(f"{item['action_id']}: {title} ({proposal['score']:.0%})", expanded=False):
+    proposer = coded.get("proposer") or api.classification_status()["proposer"]
+    st.markdown(f"**Coding:** {proposer['kind']}")
+    left, right = st.columns(2)
+    left.metric("Unchecked codes", coded["coded"])
+    right.metric("Unclassified", coded["unclassified"])
+    if not coded["items"]:
+        st.info("No action has a code from the classifier that no one has checked.")
+    categories = {c["id"]: c for c in coded["categories"]}
+    labels = {c["id"]: c["label"] for c in coded["categories"]}
+    for item in coded["items"]:
+        score = item["proposal"]["score"]
+        with st.expander(
+            f"{item['action_id']}: {item['category_label']} ({score:.0%})", expanded=False
+        ):
             _review_one(api, item, categories, labels)
     _standings(api)
 
@@ -1148,10 +1152,7 @@ def code_review_page(api: EngineClient) -> None:
 def _review_one(api: EngineClient, item: dict, categories: dict, labels: dict) -> None:
     proposal = item["proposal"]
     st.markdown(f"**The record says:** {item['narrative'] or '(nothing in the export)'}")
-    st.caption(
-        f"Client's code: {item['client_code'] or '(blank)'}. {proposal['reason']} "
-        f"{item['why_review']}"
-    )
+    st.caption(f"Client's code: {item['client_code'] or '(blank)'}. {proposal['reason']}")
     if proposal["evidence"]:
         st.markdown("**Words it rested on:** " + ", ".join(f"`{w}`" for w in proposal["evidence"]))
     for letter in item["letters"]:
@@ -1177,11 +1178,9 @@ def _review_one(api: EngineClient, item: dict, categories: dict, labels: dict) -
             width="stretch",
         )
     ids = list(categories)
-    proposed = proposal["category"] if proposal["category"] in categories else None
+    proposed = item["category"] if item["category"] in categories else None
     key = _key(f"review_{item['action_id']}")
-    other = st.checkbox(
-        "None of the twelve fits: use the client's own category", key=f"{key}_other"
-    )
+    other = st.checkbox("None of these fits: use the client's own category", key=f"{key}_other")
     if other:
         custom = st.text_input("The client's category (one line)", key=f"{key}_custom")
         category, subtype = None, None
@@ -1208,7 +1207,7 @@ def _review_one(api: EngineClient, item: dict, categories: dict, labels: dict) -
         format_func=labels.get,
         key=f"{key}_secondary",
     )
-    if st.button("Save this code", key=f"{key}_save", disabled=not (category or custom)):
+    if st.button("Save this check", key=f"{key}_save", disabled=not (category or custom)):
         decision = {"action_id": item["action_id"], "secondary": secondary}
         if custom:
             decision["custom_label"] = custom
@@ -1224,23 +1223,21 @@ def _review_one(api: EngineClient, item: dict, categories: dict, labels: dict) -
 
 def _standings(api: EngineClient) -> None:
     status = api.classification_status()
-    with st.expander("How each category's codes have held up under review"):
+    with st.expander("How the classifier's codes held up where a person checked them"):
         st.caption(
-            "A category may skip review for this client only when enough of its reviewed codes "
-            "were right. Drug and alcohol, use of force, and harassment or workplace violence "
-            "always go to a person."
+            "Of the codes the classifier in use gave in each category that a person then "
+            "checked, how many the person kept. Information only: every code is costed whether "
+            "or not anyone checks it."
         )
         if status["standings"]:
             st.dataframe(
                 pd.DataFrame(
                     [
                         {
-                            "Category": s["category"],
-                            "Reviewed": s["reviewed"],
-                            "Right": s["correct"],
+                            "Category": s["label"],
+                            "Checked": s["checked"],
+                            "Kept": s["kept"],
                             "Precision": _pct(s["precision"]),
-                            "Skips review": "yes" if s["auto_accept"] else "no",
-                            "Why": s["reason"],
                         }
                         for s in status["standings"]
                     ]
@@ -1265,10 +1262,10 @@ def _standings(api: EngineClient) -> None:
             if result["adopted"]:
                 st.success(
                     f"The model beat the keyword rules on {result['held_out_records']} records "
-                    "it did not see, and proposes codes from now on."
+                    "it did not see, and codes the records from now on."
                 )
             else:
-                st.info("The model did not beat the keyword rules; the rules go on proposing.")
+                st.info("The model did not beat the keyword rules; the rules go on coding.")
 
 
 # ---------------------------------------------------------------------------

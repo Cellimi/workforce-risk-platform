@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import threading
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import date
 from pathlib import Path
 
 from wri_engine.adapters.base import SourceAdapter, ValidationReport
@@ -28,10 +28,10 @@ from wri_engine.adapters.template import TemplateAdapter
 from wri_engine.aggregation.ledger_file import LedgerFile, basis_of
 from wri_engine.aggregation.suppression import DEFAULT_MIN_CELL_SIZE, DisclosureLedger
 from wri_engine.classification.intake import (
-    Proposals,
+    Coded,
+    Proposer,
     current_proposer,
     keep_model,
-    propose,
     train_for_client,
 )
 from wri_engine.classification.review import Decision, DecisionBook
@@ -68,6 +68,7 @@ def make_adapter(
     sector: str | None = None,
     occupation_group: str | None = None,
     decisions: dict | None = None,
+    proposer: Proposer | None = None,
 ):
     """Build the adapter for a source. The county adapter always describes Harlow County;
     the template adapter builds the organization from the client's own data, under the
@@ -79,6 +80,7 @@ def make_adapter(
             sector=sector,
             occupation_group=occupation_group,
             decisions=decisions,
+            proposer=proposer,
         )
     if source == "county_hr_csv":
         return CountyHrCsvAdapter(org=default_org_config())
@@ -132,9 +134,10 @@ class EngineState:
     #: Where this engagement's classifier decisions and trained models are kept. None
     #: keeps decisions in memory only, as the synthetic walkthrough does.
     classification_dir: Path | None = None
-    #: What the classifier proposed for the records still waiting for a person, as of the
-    #: last load. None where no record needed one.
-    proposals: Proposals | None = None
+    #: The records the classifier coded at the last load (their export gave no standard
+    #: code), and what codes them. Empty where no record needed it.
+    coded: list[Coded] = field(default_factory=list)
+    proposer: Proposer | None = None
     #: The coded records with words, that this client's model may learn from.
     labelled: list = field(default_factory=list)
     _decisions: DecisionBook | None = field(default=None, repr=False)
@@ -160,17 +163,7 @@ class EngineState:
             source = marker.get("source", "county_hr_csv")
             mapping = marker.get("mapping")
         adapter = self._read(path, source, mapping)
-        if getattr(adapter, "awaiting", None):
-            proposals = self._propose(adapter)
-            if proposals.auto:
-                # Codes in categories that have met the bar for this client: kept as
-                # decisions, then the files are read again with them.
-                self.decisions.add(list(proposals.auto))
-                adapter = self._read(path, source, mapping)
-                proposals = self._propose(adapter)
-            self.proposals = proposals
-        else:
-            self.proposals = None
+        self.coded = list(getattr(adapter, "coded", []))
         self.labelled = list(getattr(adapter, "labelled", []))
         self.dataset = self._dataset
         self.org = adapter.org
@@ -184,6 +177,7 @@ class EngineState:
         return self.report
 
     def _read(self, path: Path, source: str, mapping: dict | None):
+        self.proposer = current_proposer(self.classification_dir)
         adapter = make_adapter(
             source,
             mapping=mapping,
@@ -191,19 +185,10 @@ class EngineState:
             sector=self.sector,
             occupation_group=self.occupation_group,
             decisions=self.decisions.latest() if source == TEMPLATE_SOURCE else None,
+            proposer=self.proposer,
         )
         self._dataset = adapter.load(path)
         return adapter
-
-    def _propose(self, adapter) -> Proposals:
-        return propose(
-            adapter.awaiting,
-            current_proposer(self.classification_dir),
-            self.decisions,
-            self.model_settings,
-            sorted(self.org.misconduct_categories),
-            _now(),
-        )
 
     # -- the classifier ----------------------------------------------------------
     @property
@@ -220,8 +205,8 @@ class EngineState:
         return self._model_settings
 
     def decide(self, decisions: list[Decision]) -> ValidationReport:
-        """Keep a person's decisions, then read the files again so each chosen code enters
-        its action and the action is costed."""
+        """Keep a person's checks, then read the files again so each corrected code enters
+        its action."""
         self.decisions.add(decisions)
         self.dataset = None
         return self.load()
@@ -229,16 +214,16 @@ class EngineState:
     def train_classifier(self, *, seed: int, trained_on: str):
         """Train a model on this client's coded records, test it against the keyword rules
         on records it did not see, and keep it (with its results) in the engagement's
-        folder. It proposes from then on only if it beat the rules."""
+        folder. It codes the records from then on only if it beat the rules."""
         self.ensure_loaded()
         result = train_for_client(
             self.labelled, self.model_settings, seed=seed, trained_on=trained_on
         )
         if self.classification_dir is not None:  # the walkthrough keeps no model
             keep_model(self.classification_dir, result.trained)
-        if self.proposals is not None:
+        if self.coded and result.model_beats_rules and self.classification_dir is not None:
             self.dataset = None
-            self.load()
+            self.load()  # the new model codes every record no person has checked
         return result
 
     def ensure_loaded(self) -> None:
@@ -338,10 +323,6 @@ class EngineState:
     @property
     def agency_name(self) -> str:
         return self.org.agency_name
-
-
-def _now() -> str:
-    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 #: The single built-in workspace used in demo mode.

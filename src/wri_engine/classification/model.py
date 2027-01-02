@@ -4,14 +4,15 @@
 clean-up the keyword rules use), each weighted by how telling it is across the client's
 records (TF-IDF). A logistic regression learns, for each category, how much each word
 counts for or against it. The category with the highest probability is proposed, and the
-words that pushed it highest are shown as the evidence, so a reviewer can see why.
+words that pushed it highest are shown as the evidence, so anyone checking can see why.
 
 **What it learns from.** Only that client's records: rows whose code the client's own
-mapping gives, and codes a person has approved or corrected in the review queue. One
-client's corrections never train another's model.
+mapping gives, and codes a person has confirmed or corrected. Never its own codes, which
+would only teach it what it already thinks. One client's corrections never train another's
+model.
 
 **When it is used.** Only once it has beaten the keyword rules on that client's records it
-did not see in training (`evaluate.py`). Until then the rules propose.
+did not see in training (`evaluate.py`). Until then the keyword rules code the records.
 
 **How it is kept.** As plain data (the vocabulary, the word weights and the category
 weights) in a JSON file in the engagement's folder, with its version, the day it was
@@ -115,7 +116,11 @@ class TrainedModel:
         total = sum(exp)
         return {c: e / total for c, e in zip(self.classes, exp, strict=True)}
 
-    def propose(self, text: str, rules: KeywordRules | None = None) -> Proposal:
+    def propose(
+        self, text: str, rules: KeywordRules | None = None, exclude: frozenset[str] = frozenset()
+    ) -> Proposal:
+        """The most probable category, leaving out any in `exclude` (categories this record
+        cannot be: use of force, for someone who is not sworn)."""
         vector = self._vector(text)
         if not vector:
             return Proposal(
@@ -125,10 +130,13 @@ class TrainedModel:
                 (),
                 (),
                 self.proposer_id,
-                "None of the words in the text were seen in training: a person chooses.",
+                "None of the words in the text were seen in training.",
             )
         probabilities = self.probabilities(text)
-        best = max(self.classes, key=lambda c: (probabilities[c], -self.classes.index(c)))
+        allowed = [c for c in self.classes if c not in exclude]
+        if not allowed:
+            return Proposal(NEEDS_REVIEW, None, 0.0, (), (), self.proposer_id, "No category fits.")
+        best = max(allowed, key=lambda c: (probabilities[c], -self.classes.index(c)))
         row = self.coef[self.classes.index(best)]
         pushing = sorted(
             ((v * row[i], self.vocabulary[i]) for i, v in vector.items() if v * row[i] > 0),

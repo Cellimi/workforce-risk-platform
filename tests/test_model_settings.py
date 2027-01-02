@@ -14,10 +14,8 @@ import yaml
 from wri_engine.costing.assumptions import MissingAssumptionError, load_assumptions
 from wri_engine.detection import load_detection_settings
 from wri_engine.model_settings import (
-    ALWAYS_REVIEW,
     COVERAGE_MAX,
     COVERAGE_MIN,
-    LIST_IDS,
     MODELS_FILE,
     SETTING_IDS,
     ModelSettingsError,
@@ -29,9 +27,6 @@ from wri_engine.paths import CONFIG_DIR
 #: gives no number), not yet reviewed by the owner.
 #: When the owner reviews one, in his own words, take it out of this set in the same change.
 MODELS_AWAITING_OWNER_REVIEW = {
-    "classifier_auto_accept_min_precision",
-    "classifier_auto_accept_min_examples",
-    "classifier_always_review_categories",
     "classifier_holdout_share",
     "classifier_min_training_examples",
     "outlook_horizon_months",
@@ -77,10 +72,7 @@ def test_every_setting_loads_by_id_with_the_spec_values():
     settings = load_model_settings()
     assert MODELS_FILE == CONFIG_DIR / "models.yaml"
     assert set(settings.numbers.assumptions) == set(SETTING_IDS)
-    assert set(settings.lists) == set(LIST_IDS)
     assert {i: settings.value(i) for i in SETTING_IDS} == {
-        "classifier_auto_accept_min_precision": Decimal("0.95"),
-        "classifier_auto_accept_min_examples": Decimal("50"),
         "classifier_holdout_share": Decimal("0.25"),
         "classifier_min_training_examples": Decimal("500"),
         "outlook_horizon_months": Decimal("12"),
@@ -91,18 +83,21 @@ def test_every_setting_loads_by_id_with_the_spec_values():
         "outlook_range_coverage_max": Decimal("0.90"),
         "outlook_shift_unknown_max_share": Decimal("0.20"),
     }
-    assert settings.whole("classifier_auto_accept_min_examples") == 50
-    assert settings.categories(ALWAYS_REVIEW) == (
-        "drug_alcohol",
-        "use_of_force",
-        "harassment_violence",
-    )
+    assert settings.whole("classifier_min_training_examples") == 500
+
+
+def test_the_auto_accept_bar_and_the_always_review_list_are_gone():
+    """The owner's decision of 2027-01-02: the classifier codes every record, with no person
+    in the loop, so nothing decides when a code may skip a person."""
+    raw = _raw()
+    assert set(raw) == {"settings"}
+    ids = {e["id"] for e in raw["settings"]}
+    assert not {i for i in ids if "auto_accept" in i or "always_review" in i}
 
 
 def test_every_setting_says_where_it_came_from_and_who_owns_it():
     settings = load_model_settings()
-    entries = [*settings.numbers.assumptions.values(), *settings.lists.values()]
-    for entry in entries:
+    for entry in settings.numbers.assumptions.values():
         assert entry.source.strip() and entry.notes.strip()
         assert entry.owner == "Michael V. Celli"
         assert entry.applies_to["component"] in {"classifier", "outlook"}
@@ -130,24 +125,10 @@ def test_a_missing_setting_is_an_error_not_a_default(tmp_path, setting_id):
         load_model_settings(_write(tmp_path, raw))
 
 
-def test_a_missing_list_is_an_error_not_a_default(tmp_path):
-    raw = _raw()
-    raw["category_lists"] = []
-    with pytest.raises(MissingAssumptionError, match=ALWAYS_REVIEW):
-        load_model_settings(_write(tmp_path, raw))
-
-
 def test_asking_for_an_id_that_is_not_there_is_an_error():
     settings = load_model_settings()
     with pytest.raises(MissingAssumptionError, match="models.yaml"):
         settings.value("outlook_no_such_setting")
-    with pytest.raises(MissingAssumptionError, match="models.yaml"):
-        settings.categories("classifier_no_such_list")
-    # a list is not a number, and a number is not a list
-    with pytest.raises(MissingAssumptionError):
-        settings.value(ALWAYS_REVIEW)
-    with pytest.raises(MissingAssumptionError):
-        settings.categories(COVERAGE_MIN)
 
 
 # ---------------------------------------------------------------------------
@@ -198,25 +179,19 @@ def test_an_unknown_section_is_refused(tmp_path):
         load_model_settings(_write(tmp_path, raw))
 
 
-def test_a_listed_category_must_be_in_the_taxonomy(tmp_path):
-    raw = _raw()
-    raw["category_lists"][0]["categories"] = ["drug_alcohol", "theft"]
-    with pytest.raises(ModelSettingsError, match="theft"):
-        load_model_settings(_write(tmp_path, raw))
-
-
 # ---------------------------------------------------------------------------
 # what step 1 leaves alone
 # ---------------------------------------------------------------------------
 def test_the_taxonomy_is_unchanged(org):
     """Confirmed by the owner on 2027-01-01: the classifier uses the twelve categories as
-    they are. "Needs review" is a work queue, not a category."""
+    they are. What fits none of them is costed as "Unclassified", which the client's intake
+    adds, not the taxonomy."""
     assert set(org.misconduct_categories) == TAXONOMY
     assert "needs_review" not in org.misconduct_categories
 
 
 def test_model_settings_are_not_cost_coefficients_or_detection_settings():
-    ids = set(SETTING_IDS) | set(LIST_IDS)
+    ids = set(SETTING_IDS)
     cost_registry = load_assumptions()
     assert not ids & set(cost_registry.assumptions)
     assert len(cost_registry.assumptions) == 186

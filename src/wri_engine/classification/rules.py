@@ -5,15 +5,15 @@ A rule is a word or phrase listed under a misconduct category and subtype in
 contains; the highest-scoring one is proposed, with the phrases that matched as its
 evidence, and every other category that matched is offered as a secondary charge. Text that
 matches nothing, or matches the theft and ethics phrases at least as strongly as any
-category, is proposed as **Needs review**: a person chooses.
+category, reads as **none of the twelve**, and the record is costed as "Unclassified".
 
 The rules need no training and can be read by anyone, which is why they come first. They
 are also easily fooled by a misspelling or a phrase nobody listed, which is why a model
 trained on the client's own records replaces them once it proves better on records it did
 not see (`model.py`, `evaluate.py`).
 
-A proposal is only ever a proposal. What happens to it (a person reviews it, or its category
-has earned the right to skip review) is decided in `review.py`.
+What becomes of the code is decided in the intake adapter: it is the record's code unless a
+person has corrected it (`review.py`).
 """
 
 from __future__ import annotations
@@ -30,8 +30,8 @@ from wri_engine.paths import CONFIG_DIR
 
 KEYWORDS_FILE = CONFIG_DIR / "classifier_keywords.yaml"
 
-#: Not a category: the work queue for text that fits none of the twelve. It never reaches
-#: the cost matrix, because a code is only committed once a person has chosen one.
+#: The classifier's own label for text that fits none of the twelve. Such a record is costed
+#: under "Unclassified" (`intake.UNCLASSIFIED`), never forced into one of the twelve.
 NEEDS_REVIEW = "needs_review"
 RULES = "keyword_rules"
 
@@ -122,8 +122,10 @@ class KeywordRules:
             return None
         return max(by_subtype, key=lambda s: (len(by_subtype[s]), -_order(self, category, s)))
 
-    def propose(self, text: str) -> Proposal:
-        found = self.matches(text)
+    def propose(self, text: str, exclude: frozenset[str] = frozenset()) -> Proposal:
+        """The category the most listed phrases point to. `exclude` names categories this
+        record cannot be (use of force, for someone who is not sworn)."""
+        found = {c: s for c, s in self.matches(text).items() if c not in exclude}
         if not found:
             return Proposal(
                 NEEDS_REVIEW, None, 0.0, (), (), RULES, "No listed phrase matched the text."
@@ -146,7 +148,7 @@ class KeywordRules:
                 self.secondary(text, best),
                 RULES,
                 "The text reads like theft or an ethics matter, which none of the twelve "
-                "categories fits: a person chooses the code.",
+                "categories fits.",
             )
         return Proposal(
             best,

@@ -37,7 +37,16 @@ from pathlib import Path
 
 from wri_engine.adapters.base import Issue, Severity, SourceAdapter
 from wri_engine.adapters.validation import run_rules
-from wri_engine.classification.intake import LETTERS_DIR, CaseText, read_letters
+from wri_engine.classification.intake import (
+    LETTERS_DIR,
+    UNCLASSIFIED,
+    UNCLASSIFIED_LABEL,
+    CaseText,
+    Coded,
+    Proposer,
+    current_proposer,
+    read_letters,
+)
 from wri_engine.classification.model import Example
 from wri_engine.classification.review import Decision
 from wri_engine.orgconfig import OrgConfig, default_org_config
@@ -1383,7 +1392,10 @@ def _mode(values: list):
 
 #: Marks a row whose code waits for a person. Not a template field, so no client column
 #: can carry it.
-_AWAITING = "\x00awaiting_review"
+#: Who gave an action its misconduct code, when the export did not: the classifier, or a
+#: person who checked the classifier's code. Kept on the action so every figure can say so.
+_CODED_BY = "\x00coded_by"
+CODED_BY_CLASSIFIER, CODED_BY_PERSON = "classifier", "person"
 
 
 class _RowError(ValueError):
@@ -1402,16 +1414,19 @@ class TemplateAdapter(SourceAdapter):
         sector: str | None = None,
         occupation_group: str | None = None,
         decisions: dict[str, Decision] | None = None,
+        proposer: Proposer | None = None,
     ):
         super().__init__()
         self.mapping = mapping if isinstance(mapping, Mapping) else parse_mapping(mapping)
-        #: The codes a person has chosen in the review queue, by action id (see
-        #: `wri_engine.classification.review`). Only these, or a code the mapping gives,
-        #: become an action's misconduct category.
+        #: The codes a person chose when checking the classifier's, by action id (see
+        #: `wri_engine.classification.review`). A person's code beats the classifier's.
         self.decisions = dict(decisions or {})
-        #: Filled by `load`: the records waiting for a person to choose their code, and
-        #: the coded records with words that a client's model may learn from.
-        self.awaiting: list[CaseText] = []
+        #: What codes a record whose export gives no standard code: the engagement's adopted
+        #: model, or the keyword rules.
+        self.proposer = proposer or current_proposer(None)
+        #: Filled by `load`: the records the classifier coded, and the coded records with
+        #: words that a client's model may learn from (never the classifier's own codes).
+        self.coded: list[Coded] = []
         self.labelled: list[Example] = []
         self.agency_name = agency_name
         #: The engagement's sector. It decides which benefits group a wage is loaded under
@@ -1638,7 +1653,7 @@ class TemplateAdapter(SourceAdapter):
         path = Path(path)
         employee_rows = self._rows(path, "employees")
         action_rows = self._rows(path, "actions")
-        self._route_codes(path, action_rows)
+        self._route_codes(path, action_rows, employee_rows)
         self.org = self._build_org(employee_rows, action_rows)
 
         employees, employee_problems = self._load_employees(employee_rows)
@@ -1805,13 +1820,19 @@ class TemplateAdapter(SourceAdapter):
     def _standard(self, raw: str) -> str | None:
         return self._categories.get(raw) or self._categories.get(_norm(raw)) if raw else None
 
-    def _route_codes(self, path: Path, rows: list[dict]) -> None:
+    def _route_codes(self, path: Path, rows: list[dict], employee_rows: list[dict]) -> None:
         """Decide, for each action, where its misconduct code comes from: the mapping, a
-        person's decision in the review queue, or (until there is one) nowhere yet.
+        person's check, or the classifier (the owner's decision of 2027-01-02: it codes
+        every such record from its words, and the action is costed at once).
 
         Only a record with words (a mapped narrative, or a letter) whose code is not a
-        standard category is held for review. Every other record loads as it always did.
+        standard category is coded by the classifier. Every other record loads as it
+        always did.
         """
+        not_sworn = self._not_sworn(employee_rows)
+        sworn_only = frozenset(
+            c.id for c in default_org_config().misconduct_categories.values() if c.sworn_only
+        )
         ids = {r["action_id"] for r in rows if r["action_id"]}
         letters = read_letters(path / LETTERS_DIR, ids)
         for name in letters.unmatched:
@@ -1860,13 +1881,65 @@ class TemplateAdapter(SourceAdapter):
                 row["misconduct_category"] = decision.category
                 if decision.subtype:
                     row["misconduct_subtype"] = decision.subtype
+                row[_CODED_BY] = CODED_BY_PERSON
                 if case.text:
                     self.labelled.append(
                         Example(case.text, self._category(decision.category), "review")
                     )
                 continue
-            row[_AWAITING] = "1"
-            self.awaiting.append(case)
+            exclude = sworn_only if row["employee_id"] in not_sworn else frozenset()
+            proposal = self.proposer.propose(case, exclude)
+            coded = Coded(case, proposal)
+            row["misconduct_category"] = coded.category
+            row["misconduct_subtype"] = proposal.subtype or ""
+            row[_CODED_BY] = CODED_BY_CLASSIFIER
+            self.coded.append(coded)
+        self._report_coded()
+
+    def _not_sworn(self, employee_rows: list[dict]) -> set[str]:
+        """The employees whose job is not a sworn one, decided as the organization is (by
+        the job family's usual answer), so the classifier never gives them a code the
+        sworn-only check would then refuse."""
+        families: dict[str, list[dict]] = {}
+        for row in employee_rows:
+            families.setdefault(_slug(row["job_family"]), []).append(row)
+        sworn = {
+            family: _mode([r["is_sworn"].upper() in _TRUE for r in rows])
+            for family, rows in families.items()
+        }
+        return {r["employee_id"] for r in employee_rows if not sworn.get(_slug(r["job_family"]))}
+
+    def _report_coded(self) -> None:
+        if not self.coded:
+            return
+        proposer = self.proposer.describe()
+        by = (
+            "the keyword rules"
+            if self.proposer.model is None
+            else f"this client's trained model ({proposer['proposer']})"
+        )
+        self._issue(
+            "coded_by_classifier",
+            "file",
+            self._table("actions").file,
+            f"{len(self.coded)} action(s) had no standard misconduct code, so {by} coded them "
+            f"from the record's words. They are costed under those codes. Each can be checked, "
+            f"and corrected, on the Check codes page.",
+            "misconduct_category",
+            severity=Severity.WARNING,
+        )
+        unclassified = [c.case.action_id for c in self.coded if c.category == UNCLASSIFIED]
+        if unclassified:
+            self._issue(
+                "unclassified_by_classifier",
+                "file",
+                self._table("actions").file,
+                f"{len(unclassified)} action(s) fit none of the twelve misconduct categories "
+                f"(theft, say), or had no words that could be read. They are costed under "
+                f"{UNCLASSIFIED_LABEL!r}, not forced into a category.",
+                "misconduct_category",
+                severity=Severity.WARNING,
+            )
 
     # -- the organization, from the data -------------------------------------
     def _category(self, raw: str) -> str:
@@ -1951,18 +2024,19 @@ class TemplateAdapter(SourceAdapter):
         custom: dict[str, str] = {}
         for row in action_rows:
             raw = row["misconduct_category"]
-            if not raw or row.get(_AWAITING):
+            if not raw:
                 continue
             category_id = self._category(raw)
             if category_id not in by_id:
                 by_id[category_id] = {
                     "id": category_id,
-                    "label": raw,
+                    "label": UNCLASSIFIED_LABEL if category_id == UNCLASSIFIED else raw,
                     "sworn_only": False,
                     "subtypes": [],
                 }
                 taxonomy["misconduct_categories"].append(by_id[category_id])
-                custom[category_id] = raw
+                if category_id != UNCLASSIFIED:  # reported with the classifier's codes
+                    custom[category_id] = raw
             subtype = row["misconduct_subtype"] or "Unspecified"
             if subtype not in by_id[category_id]["subtypes"]:
                 by_id[category_id]["subtypes"].append(subtype)
@@ -2154,19 +2228,6 @@ class TemplateAdapter(SourceAdapter):
                     raise _RowError("action_id is blank", "action_id")
                 if action_id in seen:
                     raise _RowError(f"action_id {action_id} appears more than once", "action_id")
-                if row.get(_AWAITING):
-                    seen.add(action_id)
-                    self._issue(
-                        "awaiting_code_review",
-                        "action",
-                        action_id,
-                        "The misconduct code is blank or is not a standard category, so the "
-                        "classifier proposed one from the record's words. It is set aside, not "
-                        "costed, until a person approves a code in the review queue.",
-                        "misconduct_category",
-                        (action_id,),
-                    )
-                    continue
                 if not row["misconduct_category"]:
                     raise _RowError("misconduct_category is blank", "misconduct_category")
                 days = int(self._number(row["suspension_days"], "suspension_days", Decimal(0)))
@@ -2210,6 +2271,7 @@ class TemplateAdapter(SourceAdapter):
                     decision_date=decision,
                     misconduct_category=self._category(row["misconduct_category"]),
                     misconduct_subtype=row["misconduct_subtype"] or "Unspecified",
+                    misconduct_coded_by=row.get(_CODED_BY),
                     action_type=action_type,
                     suspension_days=days,
                     suspension_start_date=self._date(

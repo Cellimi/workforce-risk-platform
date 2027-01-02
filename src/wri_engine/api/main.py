@@ -79,8 +79,15 @@ from wri_engine.aggregation.suppression import release_together
 from wri_engine.api.context import Ctx, Runtime, get_ctx
 from wri_engine.api.licensing import require_within_size
 from wri_engine.api.state import ADAPTERS, NoDataset, Workspaces, make_adapter, write_marker
-from wri_engine.classification.intake import LETTERS_DIR, current_proposer, models_in
-from wri_engine.classification.review import APPROVED, CORRECTED, Decision
+from wri_engine.classification.intake import (
+    LETTERS_DIR,
+    UNCLASSIFIED,
+    UNCLASSIFIED_LABEL,
+    current_proposer,
+    lowest_score_first,
+    models_in,
+)
+from wri_engine.classification.review import APPROVED, CORRECTED, Decision, standings
 from wri_engine.classification.rules import NEEDS_REVIEW
 from wri_engine.classification.text import READABLE_SUFFIXES
 from wri_engine.costing.assumptions import MissingAssumptionError
@@ -358,6 +365,7 @@ def _dry_run(ctx: Ctx, directory: Path, source: str, mapping: dict | None):
         sector=ctx.state.sector,
         occupation_group=ctx.state.occupation_group,
         decisions=ctx.state.decisions.latest() if source == TEMPLATE_SOURCE else None,
+        proposer=current_proposer(ctx.state.classification_dir),
     )
     try:
         return adapter, adapter.load(directory)
@@ -563,7 +571,7 @@ def _preview(ctx: Ctx, mapping: dict) -> tuple[dict, bool]:
                 "assignments": len(staged.assignments),
             },
             "actions_that_would_be_excluded": report["excluded_actions"],
-            "codes_awaiting_review": len(getattr(adapter, "awaiting", [])),
+            "codes_by_classifier": len(getattr(adapter, "coded", [])),
             "codes_to_translate": codes_to_translate(directory, mapping),
             "validation": {**report, "issues": report["issues"][:200]},
         },
@@ -602,16 +610,16 @@ def intake_commit(ctx: Ctx = Depends(get_ctx)) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# the classifier: letters, the review queue, decisions, training
+# the classifier: letters, the codes it assigned, a person's checks, training
 # ---------------------------------------------------------------------------
 _LETTER_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,100}\.(docx|pdf|txt)$", re.I)
 MAX_CUSTOM_LABEL = 80
 CLASSIFIER_NOTE = (
-    "Every code here is a proposal for a person to approve. Only an approved code, or one "
-    "in a category that has met the auto-accept bar for this client, enters the discipline "
-    "record and the cost baseline; until then the action is set aside and reported. "
-    "Results on synthetic records show the pipeline works, not that it is accurate on real "
-    "records."
+    "Where the export gave no standard misconduct code, the classifier coded the record from "
+    "its words, and the action is costed under that code. Text that fits none of the twelve "
+    "categories is costed as Unclassified. A person may check any code and correct it; a "
+    "correction wins from then on. Results on synthetic records show the pipeline works, not "
+    "that it is accurate on real records."
 )
 
 
@@ -649,13 +657,12 @@ async def intake_letters(
 
 def _masker(ctx: Ctx):
     """Pseudonymize every employee id in a piece of client text, for a role that may not
-    see real identifiers. A letter is addressed to a person; the review queue is not."""
+    see real identifiers. A letter is addressed to a person; the list of codes is not."""
     if allows(ctx.role, Capability.VIEW_REAL_IDENTIFIERS):
         return lambda text: text
     state = ctx.state
     ids = {e.employee_id for e in state.dataset.employees}
-    if state.proposals is not None:
-        ids |= {q.case.export.get("employee_id", "") for q in state.proposals.queue}
+    ids |= {c.case.export.get("employee_id", "") for c in state.coded}
     ids.discard("")
     if not ids:
         return lambda text: text
@@ -667,7 +674,12 @@ def _masker(ctx: Ctx):
     return lambda text: pattern.sub(lambda m: pseudonymize(m.group(1)), text) if text else text
 
 
-def _queue_item(item, mask) -> dict:
+def _category_labels() -> dict[str, str]:
+    labels = {c.id: c.label for c in default_org_config().misconduct_categories.values()}
+    return labels | {UNCLASSIFIED: UNCLASSIFIED_LABEL}
+
+
+def _coded_item(item, mask, labels: dict[str, str]) -> dict:
     case, proposal = item.case, item.proposal
     letters = []
     for letter in case.letters:
@@ -682,11 +694,12 @@ def _queue_item(item, mask) -> dict:
         "narrative": mask(case.narrative),
         "export": {k: v for k, v in case.export.items() if k != "employee_id"},
         "letters": letters,
+        "category": item.category,
+        "category_label": labels.get(item.category, item.category),
         "proposal": {
             **proposal.as_dict(),
             "evidence": [mask(w) for w in proposal.evidence],
         },
-        "why_review": item.why,
     }
 
 
@@ -694,28 +707,30 @@ def _classifier_settings(ctx: Ctx) -> list[str]:
     return [s for s in ctx.state.model_settings.unreviewed if s.startswith("classifier_")]
 
 
-@router.get("/classification/queue", tags=["classification"])
-def classification_queue(
+@router.get("/classification/codes", tags=["classification"])
+def classification_codes(
     limit: int = Query(200, ge=1, le=2000), ctx: Ctx = Depends(get_ctx)
 ) -> dict:
-    """The records waiting for a person to choose their misconduct code, lowest confidence
-    first, each with the proposal, the words it rested on and what its letters say."""
-    _guard(ctx, Capability.VIEW_RECORDS, "/classification/queue")
+    """The codes the classifier gave records whose export had no standard code, the least
+    certain first, each with the words it rested on and what its letters say. Every one is
+    already costed under its code; a person may check and correct any of them."""
+    _guard(ctx, Capability.VIEW_RECORDS, "/classification/codes")
     state = ctx.state
     state.ensure_loaded()
-    proposals = state.proposals
-    queue = list(proposals.queue) if proposals else []
-    _audit(ctx, "/classification/queue", detail={"awaiting": len(queue)})
-    mask = _masker(ctx)
+    coded = lowest_score_first(state.coded)
+    _audit(ctx, "/classification/codes", detail={"coded": len(coded)})
+    mask, labels = _masker(ctx), _category_labels()
     return {
-        "awaiting": len(queue),
-        "shown": min(limit, len(queue)),
-        "items": [_queue_item(q, mask) for q in queue[:limit]],
-        "proposer": proposals.proposer if proposals else None,
+        "coded": len(coded),
+        "unclassified": sum(c.category == UNCLASSIFIED for c in coded),
+        "shown": min(limit, len(coded)),
+        "items": [_coded_item(c, mask, labels) for c in coded[:limit]],
+        "proposer": state.proposer.describe() if state.proposer else None,
         "categories": [
             {"id": c.id, "label": c.label, "subtypes": list(c.subtypes)}
             for c in default_org_config().misconduct_categories.values()
-        ],
+        ]
+        + [{"id": UNCLASSIFIED, "label": UNCLASSIFIED_LABEL, "subtypes": []}],
         "unreviewed_settings": _classifier_settings(ctx),
         "note": CLASSIFIER_NOTE,
     }
@@ -723,7 +738,9 @@ def classification_queue(
 
 class CodeDecision(BaseModel):
     action_id: str
-    category: str | None = Field(None, description="A standard misconduct category id")
+    category: str | None = Field(
+        None, description="A standard misconduct category id, or `unclassified`"
+    )
     custom_label: str | None = Field(
         None,
         description="Instead of a category: one the client uses that is not among the "
@@ -740,7 +757,7 @@ class DecisionsRequest(BaseModel):
 def _check_decision(body: CodeDecision, pending: dict) -> tuple[str, str | None, bool]:
     taxonomy = default_org_config().misconduct_categories
     if body.action_id not in pending:
-        raise HTTPException(409, f"{body.action_id} is not waiting for a code")
+        raise HTTPException(409, f"{body.action_id} was not coded by the classifier")
     if (body.category is None) == (body.custom_label is None):
         raise HTTPException(400, f"{body.action_id}: give a category or a custom label, not both")
     if body.custom_label is not None:
@@ -755,12 +772,16 @@ def _check_decision(body: CodeDecision, pending: dict) -> tuple[str, str | None,
             raise HTTPException(400, f"{label!r} is a standard category: choose it by id")
         category, custom = label, True
     else:
-        if body.category == NEEDS_REVIEW or body.category not in taxonomy:
+        if body.category != UNCLASSIFIED and body.category not in taxonomy:
             raise HTTPException(
-                400, f"{body.category!r} is not a misconduct category; choose one of the twelve"
+                400,
+                f"{body.category!r} is not a misconduct category; choose one of the twelve, "
+                f"or {UNCLASSIFIED!r}",
             )
         category, custom = body.category, False
-        if body.subtype is not None and body.subtype not in taxonomy[category].subtypes:
+        if body.subtype is not None and (
+            category == UNCLASSIFIED or body.subtype not in taxonomy[category].subtypes
+        ):
             raise HTTPException(400, f"{body.subtype!r} is not a subtype of {category}")
     strangers = [c for c in body.secondary if c not in taxonomy or c == category]
     if strangers:
@@ -770,12 +791,12 @@ def _check_decision(body: CodeDecision, pending: dict) -> tuple[str, str | None,
 
 @router.post("/classification/decisions", tags=["classification"])
 def classification_decide(body: DecisionsRequest, ctx: Ctx = Depends(get_ctx)) -> dict:
-    """A person's choice of code for records in the queue: the proposal approved, or
-    corrected. Each is kept, with who chose it and when, and the action is then costed."""
+    """A person's check of codes the classifier gave: confirmed, or corrected. Each is kept,
+    with who chose it and when; a correction moves the action to the chosen code."""
     _guard(ctx, Capability.VIEW_RECORDS, "/classification/decisions")
     state = ctx.state
     state.ensure_loaded()
-    pending = {q.case.action_id: q for q in (state.proposals.queue if state.proposals else ())}
+    pending = {c.case.action_id: c for c in state.coded}
     if len({d.action_id for d in body.decisions}) != len(body.decisions):
         raise HTTPException(400, "each action may be decided once per request")
     at = datetime.now(UTC).isoformat(timespec="seconds")
@@ -783,7 +804,7 @@ def classification_decide(body: DecisionsRequest, ctx: Ctx = Depends(get_ctx)) -
     for entry in body.decisions:
         category, subtype, custom = _check_decision(entry, pending)
         item = pending[entry.action_id]
-        same = not custom and category == item.proposal.category
+        same = not custom and category == item.category
         made.append(
             Decision(
                 action_id=entry.action_id,
@@ -811,7 +832,7 @@ def classification_decide(body: DecisionsRequest, ctx: Ctx = Depends(get_ctx)) -
         "decided": len(made),
         "approved": sum(d.how == APPROVED for d in made),
         "corrected": sum(d.how == CORRECTED for d in made),
-        "still_awaiting": len(state.proposals.queue) if state.proposals else 0,
+        "still_unchecked": len(state.coded),
     }
 
 
@@ -844,8 +865,8 @@ def classification_train(
     body: TrainRequest = Body(default=TrainRequest()), ctx: Ctx = Depends(get_ctx)
 ) -> dict:
     """Train a model on this client's coded records, and test it against the keyword rules
-    on records it did not see. It is kept either way, with its results; it proposes codes
-    from then on only if it beat the rules."""
+    on records it did not see. It is kept either way, with its results; it codes the
+    records from then on only if it beat the rules."""
     _guard(ctx, Capability.MANAGE_DATA, "/classification/train")
     state = ctx.state
     try:
@@ -871,24 +892,25 @@ def classification_train(
 
 @router.get("/classification/status", tags=["classification"])
 def classification_status(ctx: Ctx = Depends(get_ctx)) -> dict:
-    """What proposes codes for this client, how each category's codes have held up under
-    review, and whether any category may skip review."""
+    """What codes this client's records, how many it coded, and how its codes have held up
+    where a person checked them."""
     _guard(ctx, Capability.VIEW_RECORDS, "/classification/status")
     state = ctx.state
     state.ensure_loaded()
     _audit(ctx, "/classification/status")
-    proposals = state.proposals
+    proposer = state.proposer or current_proposer(state.classification_dir)
     everything = state.decisions.everything()
+    labels = _category_labels()
+    held_up = standings(everything, proposer.id, [*labels, NEEDS_REVIEW])
     return {
-        "awaiting": len(proposals.queue) if proposals else 0,
-        "decided": len({d.action_id for d in everything}),
+        "coded": len(state.coded),
+        "unclassified": sum(c.category == UNCLASSIFIED for c in state.coded),
+        "checked": len({d.action_id for d in everything}),
         "coded_records_with_words": len(state.labelled),
-        "proposer": (
-            proposals.proposer
-            if proposals
-            else current_proposer(state.classification_dir).describe()
-        ),
-        "standings": [s.as_dict() for s in proposals.standings.values()] if proposals else [],
+        "proposer": proposer.describe(),
+        "standings": [
+            {**s.as_dict(), "label": labels.get(s.category, labels[UNCLASSIFIED])} for s in held_up
+        ],
         "models": _models_listed(ctx),
         "unreviewed_settings": _classifier_settings(ctx),
         "note": CLASSIFIER_NOTE,

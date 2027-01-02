@@ -718,6 +718,10 @@ def _overrides(book: Workbook, content: ReportContent) -> None:
     _widths(sheet, [46, 12, 12, 16, 70, 30, 12])
 
 
+#: Where an action's misconduct code came from, when it was not the export's own.
+CODED_BY = {"classifier": "classifier, from its words", "person": "person's check"}
+
+
 def _actions(book: Workbook, content: ReportContent) -> None:
     sheet = book.create_sheet("Actions")
     _header(
@@ -735,6 +739,7 @@ def _actions(book: Workbook, content: ReportContent) -> None:
             "Savings",
             "Net",
             "Still accruing",
+            "Misconduct code from",
         ],
     )
     row = 2
@@ -750,6 +755,7 @@ def _actions(book: Workbook, content: ReportContent) -> None:
         _put(sheet, row, 9, a.offset, number_format=MONEY)
         _put(sheet, row, 10, a.net, number_format=MONEY)
         _put(sheet, row, 11, "yes" if a.still_accruing else "")
+        _put(sheet, row, 12, CODED_BY.get(a.coded_by, "export"))
         row += 1
     # The report's own totals, not a sum worked out here: the rows above add up to them.
     _put(sheet, row, 1, "Total", font=BOLD)
@@ -757,7 +763,7 @@ def _actions(book: Workbook, content: ReportContent) -> None:
     _put(sheet, row, 9, content.offset, number_format=MONEY, font=BOLD)
     _put(sheet, row, 10, content.net, number_format=MONEY, font=BOLD)
     _put(sheet, row + 2, 1, content.records.note, font=WARNING)
-    _widths(sheet, [14, 16, 12, 34, 28, 30, 22, 16, 16, 16, 14])
+    _widths(sheet, [14, 16, 12, 34, 28, 30, 22, 16, 16, 16, 14, 22])
 
 
 def _line_items(book: Workbook, content: ReportContent) -> None:
