@@ -184,6 +184,54 @@ Set every count to `0` for a clean export. Records with **blocking** issues are 
 from cost totals and the exclusion count is shown in the UI — they are never silently
 dropped.
 
+## Optional layers for the machine learning components
+
+The owner's machine learning spec (2027-01-01) needs test data the default export does not
+have. Three options add it. **Without them the export is byte-for-byte what it always was**:
+the layers run only after every draw of the default export has been made, and their
+settings live in `config/generator_ml.yaml`, which the default export does not read.
+`tests/test_generator_ml.py` holds the default files to their SHA-256 digests.
+
+```bash
+make generate-ml   # data/synthetic/ml (with effects) and data/synthetic/ml_null (none)
+python -m wri_engine.generator.cli --shifts --narratives --out data/synthetic/ml
+python -m wri_engine.generator.cli --shifts --narratives --no-effects --out data/synthetic/ml_null
+```
+
+| Option | Adds |
+|---|---|
+| `--shifts` | `hr_asgn_hist.csv`, an assignment history: each person's shift from the hire date, with about 30% moving once to another shift or from another location. On each action, the shift (`INCDT_SHIFT_CD`) and place (`INCDT_LOC`) of the incident, some left blank. Equipment operators' shifts are left unrecorded, so that their shift views are hidden. And the planted effects below |
+| `--narratives` | On each action, an untidy case note (`CHRG_NARR`: typos, abbreviations, missing punctuation, odd capitals, sometimes a second charge) and the legacy charge code (`CHRG_CD`: `AWOL`, `ATT-02`, `No call/no show`, or blank, for the same conduct). 60 decision letters in `letters/`, as Word files and PDFs, in three layouts (memo, form, letter) |
+| `--no-effects` | The dataset with no effects at all: the embedded pattern above is switched off and nothing is planted |
+
+**Planted effects** (with `--shifts`, unless `--no-effects`):
+
+| Effect | Where | Size |
+|---|---|---|
+| Night shift | Deputies on nights at South District, attendance | 4x the job's attendance rate |
+| Rising | Maintenance workers at North Yard, all types | 2.5x the job's rate in the last third of the window, half that in the middle, none in the first |
+
+The manifest lists them, with six groups of a similar size that have no effect, for the
+outlook's tests to rank against. On the demo seed, deputies on nights at South District have
+10.8 attendance actions per 100 employee-years against at most 3.5 for any other deputy
+group; with `--no-effects`, 3.1.
+
+**The county's own codes are untouched.** `MISCND_CD` stays the code the county's HR office
+assigned, so notes change no cost. About 8% of the notes filed under conduct unbecoming or
+policy violation describe theft or an ethics breach instead: those have no clear home among
+the twelve categories, and the right answer for them is "Needs review".
+
+**Answer keys** go in `truth/`: `narratives.csv` (what each note should be classified as),
+`letters.csv` (what each letter says) and `planted_actions.csv`. They are for tests only;
+no adapter reads them. No note or letter names a person. The Word files are plain Office
+Open XML with fixed timestamps and the PDFs are written in reportlab's invariant mode, so the
+same seed gives the same bytes.
+
+**What this does not give.** Generated notes are phrased by templates, so a classifier
+tested only on them will look better than it is. The spec asks for about 200 examples
+written or edited by the owner for the held-out set; who writes them is his open decision.
+Synthetic results prove that the pipeline works, not that it is accurate on real data.
+
 ## Known simplifications
 
 - Pay is drawn from the step/grade table only. No longevity pay, shift differential,

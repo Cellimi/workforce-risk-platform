@@ -25,10 +25,12 @@ shifts:
   location_move_share: 0.30
   # The share of actions whose record gives no shift, so the "unknown shift" rules have
   # something to act on. One job family is left mostly unrecorded, so that its shift views
-  # are hidden (more than outlook_shift_unknown_max_share in config/models.yaml).
+  # are hidden (more than outlook_shift_unknown_max_share in config/models.yaml): its
+  # assignment history carries no shift, and 40% of its actions do not say either.
   incident_shift_blank_share: 0.05
   incident_shift_blank_share_by_role:
     equipment_operator: 0.40
+  history_without_shift: [equipment_operator]
   # The share of actions whose record does not say where the incident happened.
   incident_location_blank_share: 0.30
 

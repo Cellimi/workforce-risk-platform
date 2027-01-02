@@ -130,13 +130,21 @@ class MlLayers:
         """Attach what the layers made to the export, and say in the manifest what it is."""
         export.action_extra_columns = list(self.extra_columns)
         if self.shifts:
+            unrecorded = set(self.s["shifts"]["history_without_shift"])
+            unknown = next(
+                c for c, v in self.shift_mapping["codes"]["shift"].items() if c and v == "unknown"
+            )
             export.assignments = [
                 {
                     "EMP_NBR": emp_id,
                     "BEG_DT": _fmt(stint.start),
                     "END_DT": _fmt(stint.end),
                     "WORK_LOC": stint.location,
-                    "SHIFT_CD": self.shift_code[stint.shift],
+                    "SHIFT_CD": (
+                        unknown
+                        if self.gen.by_id[emp_id].role.id in unrecorded
+                        else self.shift_code[stint.shift]
+                    ),
                 }
                 for emp_id, stints in self.history.items()
                 for stint in stints

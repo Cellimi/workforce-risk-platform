@@ -73,10 +73,10 @@ which branch a pull request targets, and which session has claimed which item.
 
 | Path | What lives there |
 |---|---|
-| `config/` | `assumptions.yaml` (cost coefficients + sources), `detection.yaml` (Phase 2 thresholds), `interventions.yaml` (the causes an investigation may record), `intervention_library.yaml` (starting figures for common interventions: seven sourced and confirmed by the owner, five placeholders), `org_county.yaml` (departments, grades, taxonomies), `models.yaml` (the classifier's and the group outlook's settings, all awaiting the owner's review) |
+| `config/` | `assumptions.yaml` (cost coefficients + sources), `detection.yaml` (Phase 2 thresholds), `interventions.yaml` (the causes an investigation may record), `intervention_library.yaml` (starting figures for common interventions: seven sourced and confirmed by the owner, five placeholders), `org_county.yaml` (departments, grades, taxonomies), `models.yaml` (the classifier's and the group outlook's settings, all awaiting the owner's review), `generator_ml.yaml` (the synthetic generator's optional layers for the models: shifts, case notes, letters, planted effects), `mapping_county_hr_csv_shifts.yaml` (the county export's optional shift columns and assignment history) |
 | `src/wri_engine/schema/` | Canonical Pydantic models. Source formats never appear here. |
 | `src/wri_engine/adapters/` | One module per source system. Each returns a `CanonicalDataset`. |
-| `src/wri_engine/generator/` | Synthetic data generator, emits *source-format* CSV |
+| `src/wri_engine/generator/` | Synthetic data generator, emits *source-format* CSV. `ml_layers.py`, `narratives.py` and `letters.py` add the optional layers for the models, only when asked; the default export never changes |
 | `src/wri_engine/sectors/` | One pack per sector: which components run, which benefits multiplier, which coefficient ids must exist |
 | `src/wri_engine/costing/` | Assumptions loader, components C1-C7, engine orchestration |
 | `src/wri_engine/aggregation/` | Rollups + small-group suppression |

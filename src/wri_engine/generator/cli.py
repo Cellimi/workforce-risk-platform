@@ -1,6 +1,12 @@
 """Command line entry point for the synthetic data generator.
 
 python -m wri_engine.generator.cli --seed 20260917 --out data/synthetic
+
+The options add the layers the machine learning components need (see
+`wri_engine.generator.ml_layers`). Without them the export is exactly what it always was.
+
+python -m wri_engine.generator.cli --shifts --narratives --out data/synthetic_ml
+python -m wri_engine.generator.cli --shifts --narratives --no-effects --out data/synthetic_null
 """
 
 from __future__ import annotations
@@ -31,6 +37,23 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help="also write a trimmed, committable sample export to this directory",
+    )
+    parser.add_argument(
+        "--shifts",
+        action="store_true",
+        help="add an assignment history, each incident's shift and place, and the planted "
+        "effects (config/generator_ml.yaml)",
+    )
+    parser.add_argument(
+        "--narratives",
+        action="store_true",
+        help="add an untidy case note and a legacy charge code to each action, and decision "
+        "letters as Word files and PDFs",
+    )
+    parser.add_argument(
+        "--no-effects",
+        action="store_true",
+        help="no effects of any kind: switch off the embedded pattern and plant nothing",
     )
     parser.add_argument(
         "--sample-employees",
@@ -107,8 +130,17 @@ def _trim(export, keep: int):
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
-    export = generate(seed=args.seed)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    optional = args.shifts or args.narratives or args.no_effects
+    if optional and args.sample_out:
+        parser.error("--sample-out trims the default export only; leave out the other options")
+    export = generate(
+        seed=args.seed,
+        shifts=args.shifts,
+        narratives=args.narratives,
+        effects=not args.no_effects,
+    )
     written = export.write(args.out)
     counts = export.manifest["counts"]
     print(f"Harlow County synthetic export (seed {args.seed}) -> {args.out}")
