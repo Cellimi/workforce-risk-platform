@@ -1,13 +1,17 @@
 # Model settings -- the classifier and the group outlook.
 #
 # The owner's machine learning spec (2027-01-01) adds two components: a classifier that
-# proposes a misconduct type for a discipline record, for a person to approve, and a group
+# codes a discipline record's misconduct type from its words, and a group
 # outlook that predicts how many discipline actions a job at a location or on a shift may see
 # over the coming months, and what they would cost. Every threshold either one uses lives
 # here and is fetched by id (src/wri_engine/model_settings.py). A missing id is a hard error,
 # never a default, exactly as for config/assumptions.yaml and config/detection.yaml.
 #
-# Nothing here is a cost coefficient and nothing here can move a dollar of the cost baseline.
+# The classifier's auto-accept bar (95% precision on 50 reviewed codes) and its list of
+# categories that always went to a person were taken out on 2027-01-02: the owner decided
+# that the classifier codes every record from its words, with no person in the loop.
+#
+# Nothing here is a cost coefficient, and nothing here changes what an action costs.
 #
 # status = TBD-MIKE means a starting value proposed in the spec and NOT yet reviewed by the
 # owner. Every entry starts that way (the spec's rule 8). Only the owner changes that, by
@@ -18,31 +22,31 @@
 
 settings:
 # ---------------------------------------------------------------- classifier
-- id: classifier_auto_accept_min_precision
-  value: 0.95
-  low: 0.95
-  high: 0.95
+- id: classifier_holdout_share
+  value: 0.25
+  low: 0.25
+  high: 0.25
   unit: proportion
   applies_to: {component: classifier}
-  source: 'Proposed starting value in the owner''s machine learning spec of 2027-01-01 ("Both numbers are proposed starting values"). Not yet reviewed.'
+  source: 'Proposed by the build session for step 4 of the owner''s machine learning spec of 2027-01-01, which says the trained model ships only when it beats the keyword rules on a held-out set but gives no share. A quarter is a common choice. Not yet reviewed.'
   confidence: low
   owner: Michael V. Celli
   status: TBD-MIKE
-  last_reviewed: '2027-01-01'
-  notes: 'A person approves every code the classifier proposes, unless that category has earned the right to skip review for this client: at least this share of the codes it proposed were right, measured on the reviewed examples from this client. Precision is measured per category, never as overall accuracy.'
+  last_reviewed: '2027-01-02'
+  notes: 'When a model is trained on a client''s coded records, this share of them, drawn by a seeded lot category by category, is kept back. The model and the keyword rules both propose codes for the records kept back, and the model is used for that client only if it scores better, category by category.'
 
-- id: classifier_auto_accept_min_examples
-  value: 50
-  low: 50
-  high: 50
-  unit: reviewed examples
+- id: classifier_min_training_examples
+  value: 500
+  low: 500
+  high: 500
+  unit: labelled examples
   applies_to: {component: classifier}
-  source: 'Proposed starting value in the owner''s machine learning spec of 2027-01-01 ("Both numbers are proposed starting values"). Not yet reviewed.'
+  source: 'Proposed by the build session for step 4 of the owner''s machine learning spec of 2027-01-01. On the synthetic county, a model trained on about 520 case notes did not beat the keyword rules, and one trained on about 1,560 did; 500 is a floor below which the held-out comparison rests on too few records to mean much. Not yet reviewed.'
   confidence: low
   owner: Michael V. Celli
   status: TBD-MIKE
-  last_reviewed: '2027-01-01'
-  notes: 'How many reviewed examples of a category, from this client, the precision above must rest on before that category may skip review. Fewer, and every code in it still goes to a person.'
+  last_reviewed: '2027-01-02'
+  notes: 'A model is not trained for a client until it has at least this many coded records with words to learn from: rows whose code the client''s mapping gives, and codes a person approved or corrected. Below it the keyword rules propose.'
 
 # ---------------------------------------------------------------- outlook
 - id: outlook_horizon_months
@@ -135,14 +139,3 @@ settings:
   status: TBD-MIKE
   last_reviewed: '2027-01-01'
   notes: 'If more than this share of a job''s actions have no known shift, that job''s shift views are hidden. A shift is never guessed from a schedule.'
-
-category_lists:
-- id: classifier_always_review_categories
-  categories: [drug_alcohol, use_of_force, harassment_violence]
-  applies_to: {component: classifier}
-  source: 'The owner''s machine learning spec of 2027-01-01: "Drug and alcohol, use of force, and harassment or workplace violence always go to a person." Not yet reviewed as a setting.'
-  confidence: low
-  owner: Michael V. Celli
-  status: TBD-MIKE
-  last_reviewed: '2027-01-01'
-  notes: 'Codes in these categories always go to a person, whatever the classifier''s record for the client. Each id must be a misconduct category in config/org_county.yaml.'

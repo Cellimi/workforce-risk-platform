@@ -2,7 +2,7 @@ VENV ?= .venv
 PY := $(VENV)/bin/python
 PIP := $(VENV)/bin/pip
 
-.PHONY: install lock lock-upgrade generate generate-ml test lint fmt api serve ui demo clean package package-unlicensed
+.PHONY: install lock lock-upgrade generate generate-ml classifier-eval test lint fmt api serve ui demo clean package package-unlicensed
 
 # Every library at the exact version in requirements-dev.lock, each download checked
 # against the fingerprint recorded there, so everyone works on what the tests ran on.
@@ -24,11 +24,15 @@ install:
 # in the image; requirements-dev.lock is the same versions plus the tools for testing.
 # Needs uv.
 UPGRADE ?=
+# The oldest Python pyproject.toml supports. Without it uv takes the floor from whichever
+# Python runs it, and a library that has dropped 3.11 would lock with no version for 3.11.
+LOCK_PYTHON = 3.11
 lock:
-	uv pip compile pyproject.toml --extra ui --universal --generate-hashes $(UPGRADE) \
-		--custom-compile-command "make lock" -q -o requirements.lock
-	uv pip compile pyproject.toml --extra ui --extra dev --universal --generate-hashes $(UPGRADE) \
-		--custom-compile-command "make lock" -q -c requirements.lock -o requirements-dev.lock
+	uv pip compile pyproject.toml --extra ui --universal --python-version $(LOCK_PYTHON) \
+		--generate-hashes $(UPGRADE) --custom-compile-command "make lock" -q -o requirements.lock
+	uv pip compile pyproject.toml --extra ui --extra dev --universal --python-version $(LOCK_PYTHON) \
+		--generate-hashes $(UPGRADE) --custom-compile-command "make lock" -q -c requirements.lock \
+		-o requirements-dev.lock
 
 # Choose every version again: the newest that pyproject.toml allows. Run it on purpose, for
 # a security fix or before a release, and expect to read what changed.
@@ -43,6 +47,11 @@ generate:
 generate-ml:
 	$(PY) -m wri_engine.generator.cli --seed 20260917 --shifts --narratives --out data/synthetic/ml
 	$(PY) -m wri_engine.generator.cli --seed 20260917 --shifts --narratives --no-effects --out data/synthetic/ml_null
+
+# The classifier: trained on three synthetic datasets' case notes, scored beside the keyword
+# rules on a fourth it never saw, category by category. Proves the pipeline, not real accuracy.
+classifier-eval:
+	$(PY) -m wri_engine.classification.evaluate
 
 test:
 	$(VENV)/bin/pytest -q --cov --cov-report=term-missing --cov-fail-under=85

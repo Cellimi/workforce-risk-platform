@@ -73,7 +73,7 @@ which branch a pull request targets, and which session has claimed which item.
 
 | Path | What lives there |
 |---|---|
-| `config/` | `assumptions.yaml` (cost coefficients + sources), `detection.yaml` (Phase 2 thresholds), `interventions.yaml` (the causes an investigation may record), `intervention_library.yaml` (starting figures for common interventions: seven sourced and confirmed by the owner, five placeholders), `org_county.yaml` (departments, grades, taxonomies), `models.yaml` (the classifier's and the group outlook's settings, all awaiting the owner's review), `generator_ml.yaml` (the synthetic generator's optional layers for the models: shifts, case notes, letters, planted effects), `mapping_county_hr_csv_shifts.yaml` (the county export's optional shift columns and assignment history) |
+| `config/` | `assumptions.yaml` (cost coefficients + sources), `detection.yaml` (Phase 2 thresholds), `interventions.yaml` (the causes an investigation may record), `intervention_library.yaml` (starting figures for common interventions: seven sourced and confirmed by the owner, five placeholders), `org_county.yaml` (departments, grades, taxonomies), `models.yaml` (the classifier's and the group outlook's settings, all awaiting the owner's review), `generator_ml.yaml` (the synthetic generator's optional layers for the models: shifts, case notes, letters, planted effects), `mapping_county_hr_csv_shifts.yaml` (the county export's optional shift columns and assignment history), `classifier_keywords.yaml` (the classifier's keyword rules, by category and subtype, and the abbreviations it spells out) |
 | `src/wri_engine/schema/` | Canonical Pydantic models. Source formats never appear here. |
 | `src/wri_engine/adapters/` | One module per source system. Each returns a `CanonicalDataset`. |
 | `src/wri_engine/generator/` | Synthetic data generator, emits *source-format* CSV. `ml_layers.py`, `narratives.py` and `letters.py` add the optional layers for the models, only when asked; the default export never changes |
@@ -83,7 +83,8 @@ which branch a pull request targets, and which session has claimed which item.
 | `src/wri_engine/access/` | Role definitions, enforcement, the audit log (chained with `wri_engine/hashchain.py`, as the license usage log is) |
 | `src/wri_engine/reporting/` | Client deliverables. `content.py` says what a report holds; `pdf.py` and `xlsx.py` only lay it out. The client's copy is aggregates only: of the patterns it holds the flagged units only, and of a finding the cause labels only, never the words typed for "Other"; the record-level working papers are a separate, role-gated file |
 | `src/wri_engine/licensing/` | License keys (issue, verify), the usage-log chain, and the licensor's `wri-license` tool. What a key allows per request is decided in `api/licensing.py` |
-| `src/wri_engine/model_settings.py` | The machine learning components' settings from `config/models.yaml`, fetched by id. The components themselves come in later steps of the spec (`docs/WORKPLAN.md`): `classification/` for the classifier, `outlook/` for the group outlook |
+| `src/wri_engine/model_settings.py` | The machine learning components' settings from `config/models.yaml`, fetched by id |
+| `src/wri_engine/classification/` | The classifier. `text.py` gets the words out of a column, a Word file or a text PDF (a scan goes to a person); `letter_facts.py` reads a letter's charge, dates, penalty and days, each beside its source; `rules.py` the keyword rules; `model.py` TF-IDF with logistic regression, kept as plain JSON; `evaluate.py` per-category precision and recall, rules against model on held-out records; `review.py` a person's optional checks (only ever added to, in the engagement's folder) and how the codes held up; `intake.py` which records it reads, the code it gives each, and Unclassified |
 | `src/wri_engine/outlook/` | The group outlook. So far `groups.py`: staffing time (employee-years) by job and location, shift, or both, from the assignment history or else the roster, and which group each action belongs to. Never costed. The prediction and its backtest come in step 5 |
 | `src/wri_engine/detection/` | Phase 2. `hotspots.py`: which units' discipline rate stands out from the same job elsewhere. `drift.py`: which are rising, and rising more than the rest of the organization. Exact statistics checkable by hand (`stats.py`). Settings in `config/detection.yaml` |
 | `src/wri_engine/interventions/` | Phase 3. `appraisal.py`: what an intervention would cost, set against what a unit's discipline costs in the baseline. The consultant supplies the costs and how well it works. `library.py`: starting figures a consultant may fill the form from, and what is said beside an appraisal that still carries an unreviewed one. `findings.py`: the appraisals kept with an engagement and the causes found on site, in the engagement's own folder. `comparison.py`: several kept for one unit, side by side on yearly terms |
@@ -193,9 +194,9 @@ what the discipline costs):
   individual.
 
 What holds for the models (the owner's machine learning spec, 2027-01-01: a **classifier**
-that proposes a misconduct type for a messy discipline record, and a **group outlook** that
-predicts how many discipline actions a group may see over the next 12 months and what they
-would cost; built in six steps, listed in `docs/WORKPLAN.md`):
+that codes the misconduct type of a messy discipline record from its words, and a **group
+outlook** that predicts how many discipline actions a group may see over the next 12 months
+and what they would cost; built in six steps, listed in `docs/WORKPLAN.md`):
 
 1. **Groups only.** The outlook predicts for a job at a location, a job on a shift, or a job
    at a location on a shift, optionally by type of misconduct. No endpoint, file, log or
@@ -206,15 +207,19 @@ would cost; built in six steps, listed in `docs/WORKPLAN.md`):
 3. **A prediction never enters the cost baseline.** It is labelled an estimate, shows its
    range, and is never added to or netted against an actual (rule 9). Turning the outlook on
    or off changes no baseline figure.
-4. **A person approves every code the classifier proposes**, until a category meets the
-   auto-accept bar for that client (`classifier_auto_accept_min_precision` on
-   `classifier_auto_accept_min_examples` reviewed examples). The categories in
-   `classifier_always_review_categories` always go to a person. A code the client's own
-   mapping gives beats the model. Only the approved code enters `DisciplineAction`, and a
-   case with several charges keeps one primary category for costing, so no dollar is counted
-   twice. Text that fits no category goes to "Needs review", a work queue that never appears
-   in the cost matrix; the twelve categories in `config/org_county.yaml` are not changed for
-   the classifier.
+4. **The classifier codes every record whose export gives no standard code, from the
+   record's words, with no person in the loop** (the owner's decision of 2027-01-02, which
+   replaced the spec's approval queue, auto-accept bar and always-review list). Its code
+   enters `DisciplineAction` and the action is costed at once; the action records that the
+   classifier coded it (`misconduct_coded_by`), and the drill-down and the working papers
+   say so. The keyword rules code until a model trained on that client's records beats
+   them on records it did not see. A code the client's own mapping gives beats the model,
+   and a person's correction beats both; a person may check any code, but nothing waits for
+   one. Text that fits none of the twelve (theft, say), or a record with no readable words,
+   is costed under **Unclassified**, never forced into a category; the twelve categories in
+   `config/org_county.yaml` are not changed for the classifier. Use of force is never
+   given to someone who is not sworn. A case with several charges keeps one primary
+   category for costing, so no dollar is counted twice.
 5. **No cause is inferred.** The outlook says how much and where. Why stays with the on-site
    investigation of Phase 3. Where richer data feeds a model, its inputs are associations,
    never stated as causes.

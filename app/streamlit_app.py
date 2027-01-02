@@ -60,6 +60,8 @@ COMPONENT_LABELS = {
     "C7-offset": "C7-offset Paid by insurer",
 }
 
+#: Where an action's misconduct code came from, when the export's own code was not used.
+CODED_BY = {"classifier": "classifier", "person": "person's check"}
 DEFAULT_API_URL = os.environ.get("WRI_API_URL", "http://127.0.0.1:8000")
 
 st.set_page_config(page_title="WRI - Cost of Discipline", page_icon="::", layout="wide")
@@ -1277,6 +1279,7 @@ def drill_down(api: EngineClient) -> None:
                     "Decided": a["decision_date"],
                     "Net": money(a["net"]),
                     "Accruing": "yes" if a["cost_incomplete"] else "",
+                    "Code from": CODED_BY.get(a.get("misconduct_coded_by"), "export"),
                 }
                 for a in actions
             ],
@@ -1300,6 +1303,12 @@ def drill_down(api: EngineClient) -> None:
                 )
             )
         )
+        if detail["dimensions"].get("misconduct_coded_by") == "classifier":
+            st.info(
+                "The export gave no standard misconduct code for this action, so the "
+                "classifier coded it from the record's words. It can be checked on the "
+                "Check codes page."
+            )
         if detail["cost_incomplete"]:
             st.warning(
                 "This action is still accruing cost - a pending appeal, an open filing "
@@ -1581,6 +1590,7 @@ PAGE_FUNCTIONS = {
     "Assumptions": assumptions_page,
     "Data quality": data_quality,
     "Load data": licensed.load_data_page,
+    "Check codes": licensed.check_codes_page,
     "Engagement": licensed.engagement_page,
 }
 

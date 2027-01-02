@@ -27,9 +27,18 @@ from wri_engine.adapters.template import SOURCE_ID as TEMPLATE_SOURCE
 from wri_engine.adapters.template import TemplateAdapter
 from wri_engine.aggregation.ledger_file import LedgerFile, basis_of
 from wri_engine.aggregation.suppression import DEFAULT_MIN_CELL_SIZE, DisclosureLedger
+from wri_engine.classification.intake import (
+    Coded,
+    Proposer,
+    current_proposer,
+    keep_model,
+    train_for_client,
+)
+from wri_engine.classification.review import Decision, DecisionBook
 from wri_engine.costing.assumptions import AssumptionSet, Mode, load_assumptions
 from wri_engine.costing.engine import CostRun, run_costing
 from wri_engine.interventions.findings import AppraisalBook
+from wri_engine.model_settings import ModelSettings, load_model_settings
 from wri_engine.orgconfig import OrgConfig, default_org_config, load_org_config
 from wri_engine.paths import SYNTHETIC_DIR
 from wri_engine.schema import CanonicalDataset
@@ -58,6 +67,8 @@ def make_adapter(
     client_name: str = "Client",
     sector: str | None = None,
     occupation_group: str | None = None,
+    decisions: dict | None = None,
+    proposer: Proposer | None = None,
 ):
     """Build the adapter for a source. The county adapter always describes Harlow County;
     the template adapter builds the organization from the client's own data, under the
@@ -68,6 +79,8 @@ def make_adapter(
             agency_name=client_name,
             sector=sector,
             occupation_group=occupation_group,
+            decisions=decisions,
+            proposer=proposer,
         )
     if source == "county_hr_csv":
         return CountyHrCsvAdapter(org=default_org_config())
@@ -118,6 +131,18 @@ class EngineState:
     #: Where this engagement's kept appraisals and findings are written (Phase 3). None
     #: keeps them in memory only, as the synthetic walkthrough does.
     interventions_dir: Path | None = None
+    #: Where this engagement's classifier decisions and trained models are kept. None
+    #: keeps decisions in memory only, as the synthetic walkthrough does.
+    classification_dir: Path | None = None
+    #: The records the classifier coded at the last load (their export gave no standard
+    #: code), and what codes them. Empty where no record needed it.
+    coded: list[Coded] = field(default_factory=list)
+    proposer: Proposer | None = None
+    #: The coded records with words, that this client's model may learn from.
+    labelled: list = field(default_factory=list)
+    _decisions: DecisionBook | None = field(default=None, repr=False)
+    _dataset: CanonicalDataset | None = field(default=None, repr=False)
+    _model_settings: ModelSettings | None = field(default=None, repr=False)
     _appraisals: AppraisalBook | None = field(default=None, repr=False)
     _runs: dict[tuple, CostRun] = field(default_factory=dict)
     _ledgers: dict[str, DisclosureLedger] = field(default_factory=dict)
@@ -137,14 +162,10 @@ class EngineState:
             marker = read_marker(path)
             source = marker.get("source", "county_hr_csv")
             mapping = marker.get("mapping")
-        adapter = make_adapter(
-            source,
-            mapping=mapping,
-            client_name=self.client_name,
-            sector=self.sector,
-            occupation_group=self.occupation_group,
-        )
-        self.dataset = adapter.load(path)
+        adapter = self._read(path, source, mapping)
+        self.coded = list(getattr(adapter, "coded", []))
+        self.labelled = list(getattr(adapter, "labelled", []))
+        self.dataset = self._dataset
         self.org = adapter.org
         self.report = adapter.report
         self.source_id = source
@@ -154,6 +175,56 @@ class EngineState:
         self._runs.clear()
         self._ledgers.clear()
         return self.report
+
+    def _read(self, path: Path, source: str, mapping: dict | None):
+        self.proposer = current_proposer(self.classification_dir)
+        adapter = make_adapter(
+            source,
+            mapping=mapping,
+            client_name=self.client_name,
+            sector=self.sector,
+            occupation_group=self.occupation_group,
+            decisions=self.decisions.latest() if source == TEMPLATE_SOURCE else None,
+            proposer=self.proposer,
+        )
+        self._dataset = adapter.load(path)
+        return adapter
+
+    # -- the classifier ----------------------------------------------------------
+    @property
+    def decisions(self) -> DecisionBook:
+        with self._ledger_lock:
+            if self._decisions is None:
+                self._decisions = DecisionBook(self.classification_dir)
+            return self._decisions
+
+    @property
+    def model_settings(self) -> ModelSettings:
+        if self._model_settings is None:
+            self._model_settings = load_model_settings()
+        return self._model_settings
+
+    def decide(self, decisions: list[Decision]) -> ValidationReport:
+        """Keep a person's checks, then read the files again so each corrected code enters
+        its action."""
+        self.decisions.add(decisions)
+        self.dataset = None
+        return self.load()
+
+    def train_classifier(self, *, seed: int, trained_on: str):
+        """Train a model on this client's coded records, test it against the keyword rules
+        on records it did not see, and keep it (with its results) in the engagement's
+        folder. It codes the records from then on only if it beat the rules."""
+        self.ensure_loaded()
+        result = train_for_client(
+            self.labelled, self.model_settings, seed=seed, trained_on=trained_on
+        )
+        if self.classification_dir is not None:  # the walkthrough keeps no model
+            keep_model(self.classification_dir, result.trained)
+        if self.coded and result.model_beats_rules and self.classification_dir is not None:
+            self.dataset = None
+            self.load()  # the new model codes every record no person has checked
+        return result
 
     def ensure_loaded(self) -> None:
         if self.dataset is not None:
@@ -298,6 +369,7 @@ class Workspaces:
                     default_source=source,
                     ledger_dir=source.parent / "disclosure",
                     interventions_dir=source.parent / "interventions",
+                    classification_dir=source.parent / "classification",
                     client_name=engagement.client_name if engagement else "Client",
                     sector=engagement.sector if engagement else DEFAULT_SECTOR,
                     occupation_group=engagement.occupation_group if engagement else None,

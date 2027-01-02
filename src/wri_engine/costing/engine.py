@@ -179,7 +179,10 @@ def _dimensions(action: DisciplineAction, ctx: CostContext) -> dict:
     employee = ctx.employee_for(action)
     category = ctx.org.misconduct_categories.get(action.misconduct_category)
     role = ctx.org.role_families.get(employee.role_family) if employee else None
-    return {
+    coded_by = (
+        {"misconduct_coded_by": action.misconduct_coded_by} if action.misconduct_coded_by else {}
+    )
+    return coded_by | {
         "role_family": employee.role_family if employee else "unknown",
         "role_family_label": role.name if role else "Unknown",
         "department": employee.department if employee else "Unknown",

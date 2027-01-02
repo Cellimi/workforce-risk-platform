@@ -270,6 +270,9 @@ class ActionRow:
     offset: Decimal
     net: Decimal
     still_accruing: bool
+    #: Where the misconduct code came from when it was not the export's own: "classifier"
+    #: or "person". Empty for the export's code.
+    coded_by: str = ""
 
 
 @dataclass(frozen=True)
@@ -739,6 +742,7 @@ def build_records(
                 offset=action.offset,
                 net=action.net,
                 still_accruing=action.cost_incomplete,
+                coded_by=str(d.get("misconduct_coded_by") or ""),
             )
         )
         for item in action.line_items:

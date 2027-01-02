@@ -308,6 +308,7 @@ def test_a_client_reader_sees_only_what_their_role_allows(server):
     options = at.sidebar.radio[0].options
     assert "Drill-down" not in options
     assert "Load data" not in options
+    assert "Check codes" not in options
     assert "Your role: Client reader" in [c.value for c in at.sidebar.caption]
     at = go(at, "Executive summary")
     assert "The engagement lead loads it" in texts(at)
@@ -1168,3 +1169,45 @@ def test_starting_from_the_library_fills_the_form_and_marks_the_placeholders(tmp
         thread.join(timeout=5)
         STATE.load(SYNTHETIC_DIR / "sample")
         STATE._appraisals = None
+
+
+def test_a_code_the_classifier_gave_is_corrected_on_the_check_codes_page(server, tmp_path):
+    """Every code is costed at once; a person's check is optional, and a saved correction
+    takes that record off the unchecked list."""
+    import httpx
+
+    from classifier_fixture import narrated_template, template_files
+    from wri_engine.access.roles import Role
+
+    url, store = server
+    owner = store.get_user_by_email(OWNER[0])
+    engagement = store.create_engagement(
+        name="FY27 review",
+        client_name="Pine Valley County",
+        sector="public_sector",
+        created_by=owner.id,
+    )
+    store.set_member(engagement.id, owner.id, Role.ADMIN)
+    narrated_template(tmp_path / "export")
+    token = httpx.post(f"{url}/auth/login", json={"email": OWNER[0], "password": OWNER[1]})
+    response = httpx.post(
+        f"{url}/engagements/{engagement.id}/datasets/upload",
+        params={"source": "wri_template"},
+        files=[("files", (n, d, "text/csv")) for n, d in template_files(tmp_path / "export")],
+        headers={"Authorization": f"Bearer {token.json()['token']}"},
+        timeout=60,
+    )
+    assert response.status_code == 200, response.text
+
+    at = sign_in(open_app(url), OWNER)
+    at = go(at, "Check codes")
+    assert not at.exception
+    unchecked = int(metric(at, "Unchecked codes"))
+    assert unchecked > 0 and int(metric(at, "Unclassified")) > 0
+    assert "the classifier coded the record from its words" in texts(at)
+    labelled(at.selectbox, "Category").set_value("tardiness")
+    at = at.run()
+    labelled(at.button, "Save this check").click()
+    at = at.run()
+    assert not at.exception
+    assert int(metric(at, "Unchecked codes")) == unchecked - 1
