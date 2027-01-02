@@ -1176,6 +1176,16 @@ def _valid(spec: FieldSpec, value: str) -> bool:
     return _norm(value).replace(" ", "_") in spec.choices
 
 
+def _allowed(spec: FieldSpec) -> list[str]:
+    """What a client's code in this field may be translated to: the standard misconduct
+    category ids for a misconduct code, Y and N for a yes/no field, else the field's choices."""
+    if spec.name == "misconduct_category":
+        return list(_misconduct_ids())
+    if spec.kind == "yes_no":
+        return ["Y", "N"]
+    return list(spec.choices)
+
+
 def _guess_date_format(samples: list[str]) -> tuple[str | None, bool]:
     samples = [v for v in samples if v][:500]
     if not samples:
@@ -1224,7 +1234,7 @@ def codes_to_translate(directory: Path, mapping: dict | Mapping) -> dict[str, di
             if odd:
                 found[spec.name] = {
                     "column": column,
-                    "allowed": list(spec.choices) or ["Y", "N"],
+                    "allowed": _allowed(spec),
                     "codes": dict(odd.most_common(100)),
                 }
         if found:
@@ -1301,7 +1311,7 @@ def suggest_mapping(directory: Path) -> dict:
                 values[field_name] = {family: "" for family in families}
                 decide[field_name] = {
                     "from_column": columns["job_family"],
-                    "allowed": list(spec.choices) or ["Y", "N"],
+                    "allowed": _allowed(spec),
                     "job_families": families,
                 }
         draft[table.name] = {"file": file, "columns": columns, "values": values, "constants": {}}

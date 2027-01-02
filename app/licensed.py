@@ -919,9 +919,6 @@ def _step_codes(mapping: dict, spec: dict, preview: dict | None) -> None:
     todo = preview.get("codes_to_translate") or {}
     if not todo:
         st.success("Every code in the client's files is understood.")
-    standard = [
-        c["id"] for c in st.session_state[_key("intake_spec")]["standard_misconduct_categories"]
-    ]
     for name, fields in todo.items():
         tables = mapping.get("tables", {})
         if name not in tables:
@@ -938,8 +935,7 @@ def _step_codes(mapping: dict, spec: dict, preview: dict | None) -> None:
         for field, info in fields.items():
             if field in per_family:
                 continue
-            allowed = standard if field == "misconduct_category" else info["allowed"]
-            _code_editor(name, field, info, allowed, values)
+            _code_editor(name, field, info, info["allowed"], values)
     _translations_so_far(mapping)
 
 
