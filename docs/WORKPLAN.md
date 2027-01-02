@@ -68,7 +68,8 @@ Two sessions work on the engine: a chat session and a Claude Code session.
 | Phase 3, step 5: a library of starting figures for common interventions (placeholders) | Claude Code session | Done, PR #31 |
 | Phase 3, step 6: the owner's research in the library, confirmed by him; interventions aimed at chosen types of misconduct | Claude Code session | Done, `claude/library-research` |
 | Machine learning, step 1: the model rules in CLAUDE.md and `config/models.yaml` | Claude Code session | Done, PR #34 (merged 2027-01-01) |
-| Machine learning, step 2: shift and assignment fields, intake mapping, employee-years by group | Claude Code session | Built, `claude/ml-shift-assignments`; awaiting the owner's review |
+| Machine learning, step 2: shift and assignment fields, intake mapping, employee-years by group | Claude Code session | Done, PR #35 (merged 2027-01-01) |
+| Machine learning, step 3: generator shifts, narratives, letters, planted effects | Claude Code session | In progress, `claude/ml-generator` |
 
 ## Where things stand
 
