@@ -8,7 +8,7 @@ starting, and update it in the same pull request as the work it describes.
 Business decisions (pricing, ownership, legal structure) are kept outside the repository. Do
 not add them here: the repository is public.
 
-Last updated 2027-01-01.
+Last updated 2027-01-02.
 
 ## Working arrangement
 
@@ -69,6 +69,7 @@ Two sessions work on the engine: a chat session and a Claude Code session.
 | Phase 3, step 6: the owner's research in the library, confirmed by him; interventions aimed at chosen types of misconduct | Claude Code session | Done, `claude/library-research` |
 | Machine learning, step 1: the model rules in CLAUDE.md and `config/models.yaml` | Claude Code session | Done, PR #34 (merged 2027-01-01) |
 | Machine learning, step 2: shift and assignment fields, intake mapping, employee-years by group | Claude Code session | Built, `claude/ml-shift-assignments`; awaiting the owner's review |
+| Intake preview: a misconduct code's allowed values are the standard categories, not Y and N | Claude Code session | Done, PR #36 |
 
 ## Where things stand
 

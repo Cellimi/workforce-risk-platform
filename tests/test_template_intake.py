@@ -881,6 +881,35 @@ def test_intake_from_a_clients_own_layout_end_to_end(site, org, run, tmp_path):
     assert Decimal(again.json()["total_net"]) == run.net
 
 
+def test_the_preview_lists_what_each_code_may_be_translated_to(site, tmp_path):
+    """A misconduct code is translated to a standard category, a yes/no code to Y or N, and
+    a choice code to one of the field's choices. The preview says which, so any client of
+    the API can offer the right list (it once offered Y and N for misconduct codes)."""
+    e, headers = site.engagement, site.auth(LEAD)
+    log = [*LOG, {**LOG[1], "Case No": "DC-3", "Investigated?": "Pending"}]
+    upload = tmp_path / "upload"
+    upload.mkdir()
+    write_raw(upload, log=log)
+    files = [("files", (p.name, p.read_bytes(), "text/csv")) for p in sorted(upload.glob("*.csv"))]
+    uploaded = site.http.post(f"/engagements/{e}/intake/files", files=files, headers=headers)
+    assert uploaded.status_code == 200, uploaded.text
+    preview = site.http.put(
+        f"/engagements/{e}/intake/mapping",
+        json={"mapping": uploaded.json()["suggestion"]["suggested_mapping"]},
+        headers=headers,
+    ).json()
+    todo = preview["codes_to_translate"]["actions"]
+    spec = site.http.get(f"/engagements/{e}/intake/template", headers=headers).json()
+    standard = [c["id"] for c in spec["standard_misconduct_categories"]]
+
+    assert todo["misconduct_category"]["codes"] == {"ATT": 1}
+    assert todo["misconduct_category"]["allowed"] == standard
+    assert "tardiness" in standard and "Y" not in standard
+    assert todo["was_investigated"]["codes"] == {"Pending": 1}
+    assert todo["was_investigated"]["allowed"] == ["Y", "N"]
+    assert todo["action_type"]["allowed"] == list(TABLES["actions"].field("action_type").choices)
+
+
 def test_a_mapping_that_is_not_valid_is_refused_and_not_saved(site):
     e, headers = site.engagement, site.auth(LEAD)
     site.http.post(f"/engagements/{e}/intake/files", files=raw_files(), headers=headers)
