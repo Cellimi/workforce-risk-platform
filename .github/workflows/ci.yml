@@ -1,0 +1,43 @@
+# Lint and the full test suite, on every pull request to main and every push to main.
+# The same commands a contributor runs before pushing (CLAUDE.md, docs/WORKPLAN.md):
+# `make install` puts the exact locked versions in place, checked against their
+# fingerprints; `make lint` and `make test` then run as they do on a laptop.
+#
+# Two Pythons: 3.11, the oldest pyproject.toml supports, and 3.12, the one the install
+# image ships (Dockerfile). Nothing here deploys, publishes or holds a secret.
+
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: lint and test (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install the locked versions
+        run: make install
+      - name: Lint
+        run: make lint
+      - name: Test
+        run: make test

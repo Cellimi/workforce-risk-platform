@@ -27,8 +27,10 @@ Two sessions work on the engine: a chat session and a Claude Code session.
    in your first commit, before writing code.
 4. **Conventions.** `CLAUDE.md` holds the hard rules (no coefficient in Python, a golden test
    for every cost component, the UI never imports the engine, money is `Decimal`, and so on).
-   Run `make test` and `make lint` before every push. Commit messages end with the attribution
-   lines the session's own instructions give.
+   Run `make test` and `make lint` before every push. GitHub runs the same two, after
+   `make install`, on every pull request to `main` and every push to it, on Python 3.11 and
+   3.12 (`.github/workflows/ci.yml`); a pull request is not ready while that check is red.
+   Commit messages end with the attribution lines the session's own instructions give.
 5. **Ask the owner** before anything that cannot be undone, anything that changes a published
    figure's meaning, and any new or changed assumption value. Research values with citations
    and mark them `researched`, never `confirmed`, until the owner has reviewed them.
