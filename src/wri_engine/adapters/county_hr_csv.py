@@ -11,6 +11,11 @@ Things the source export does NOT carry, which the adapter derives from `org_cou
 * `hourly_base_rate` -- annual base salary / annual paid hours
 * `benefits_group`, `turnover_profile` -- from the role family
 
+The optional assignment history and the shift and place of each incident are described in
+`config/mapping_county_hr_csv_shifts.yaml`. They are read when the export has them and are
+never costed: a missing file or column changes nothing, and an unknown shift code is loaded
+as unknown and reported once, never a reason to set an action aside.
+
 Nothing raises on bad data. A row that cannot be translated is skipped and recorded as an
 `Issue`, because a blocked record is a reportable outcome, not a crash.
 """
@@ -18,6 +23,7 @@ Nothing raises on bad data. A row that cannot be translated is skipped and recor
 from __future__ import annotations
 
 import csv
+from collections import Counter
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -31,13 +37,16 @@ from wri_engine.paths import CONFIG_DIR
 from wri_engine.schema import (
     AdminLeavePeriod,
     AppealOrGrievance,
+    Assignment,
     CanonicalDataset,
     DisciplineAction,
     Employee,
     Separation,
+    Shift,
 )
 
 DEFAULT_MAPPING = CONFIG_DIR / "mapping_county_hr_csv.yaml"
+SHIFT_MAPPING = CONFIG_DIR / "mapping_county_hr_csv_shifts.yaml"
 
 
 class CountyHrCsvAdapter(SourceAdapter):
@@ -54,6 +63,12 @@ class CountyHrCsvAdapter(SourceAdapter):
         self._false = {v.upper() for v in source["boolean_false"]}
         self.codes = self.mapping["codes"]
         self.class_to_role = self.mapping["job_class_to_role_family"]
+        with open(SHIFT_MAPPING) as fh:
+            self.shift_mapping = yaml.safe_load(fh)
+        self._shift_column = {
+            field: column for column, field in self.shift_mapping["columns"]["actions"].items()
+        }
+        self._untranslated_shifts: Counter = Counter()
 
     # -- scalar parsing ----------------------------------------------------
     def _date(self, raw: str | None) -> date_or_none:  # noqa: F821 - see alias below
@@ -129,6 +144,8 @@ class CountyHrCsvAdapter(SourceAdapter):
         leave = self._load_leave(self._rows(path, "admin_leave"))
         appeals = self._load_appeals(self._rows(path, "appeals"))
         separations = self._load_separations(self._rows(path, "separations"))
+        assignments = self._load_assignments(path)
+        self._report_untranslated_shifts()
 
         # An unusable employee row blocks every action belonging to that person. That link
         # can only be made once the actions have been read.
@@ -142,10 +159,13 @@ class CountyHrCsvAdapter(SourceAdapter):
             leave_periods=leave,
             appeals=appeals,
             separations=separations,
+            assignments=assignments,
         )
         # An employee we already reported as unusable would otherwise make every one of
         # their actions look like an orphan as well. Report the root cause once.
         for issue in run_rules(data, self.org):
+            if issue.rule_id == "orphan_assignment" and issue.entity_id in employee_problems:
+                continue  # the unusable employee row is reported already
             if issue.rule_id == "orphan_action":
                 action = next(a for a in actions if a.action_id == issue.entity_id)
                 if action.employee_id in employee_problems:
@@ -250,6 +270,11 @@ class CountyHrCsvAdapter(SourceAdapter):
                         ),
                         deciding_official_id=(row.get("DECIDE_EMP_NBR") or "").strip() or None,
                         position_abolished=self._bool(row.get("POSN_ABOLISH_IND")),
+                        incident_shift=self._shift(row.get(self._shift_column["incident_shift"])),
+                        incident_location=(
+                            row.get(self._shift_column["incident_location"]) or ""
+                        ).strip()
+                        or None,
                     )
                 )
             except Exception as exc:  # noqa: BLE001
@@ -259,6 +284,70 @@ class CountyHrCsvAdapter(SourceAdapter):
                     action_id,
                     str(exc),
                     blocks=(action_id,) if action_id else (),
+                )
+        return out
+
+    # -- shifts (optional; never costed) --------------------------------------
+    def _shift(self, raw: str | None) -> Shift:
+        text = (raw or "").strip()
+        value = self.shift_mapping["codes"]["shift"].get(text)
+        if value is None:
+            self._untranslated_shifts[text] += 1
+            return Shift.UNKNOWN
+        return Shift(value)
+
+    def _report_untranslated_shifts(self) -> None:
+        if not self._untranslated_shifts:
+            return
+        listed = ", ".join(
+            f"{code!r} ({n})" for code, n in self._untranslated_shifts.most_common(10)
+        )
+        self._report.add(
+            Issue(
+                rule_id="untranslated_shift",
+                severity=Severity.WARNING,
+                entity="file",
+                entity_id=self.mapping["files"]["actions"],
+                message=(
+                    f"{sum(self._untranslated_shifts.values())} shift code(s) are not in "
+                    f"{SHIFT_MAPPING.name}, so those shifts are unknown: {listed}. No cost "
+                    "depends on the shift."
+                ),
+                field="shift",
+            )
+        )
+
+    def _load_assignments(self, directory: Path) -> list[Assignment]:
+        """The assignment history, if the export has one. Its absence is not reported: it
+        changes no cost, and without it time is counted where the roster puts people."""
+        path = directory / self.shift_mapping["files"]["assignments"]
+        if not path.exists():
+            return []
+        column = {f: c for c, f in self.shift_mapping["columns"]["assignments"].items()}
+        with open(path, newline="") as fh:
+            rows = list(csv.DictReader(fh))
+        out: list[Assignment] = []
+        for index, row in enumerate(rows, start=2):
+            employee_id = (row.get(column["employee_id"]) or "").strip()
+            try:
+                out.append(
+                    Assignment(
+                        employee_id=employee_id,
+                        start_date=self._date(row.get(column["start_date"])),
+                        end_date=self._date(row.get(column["end_date"])),
+                        work_location=(row.get(column["work_location"]) or "").strip() or None,
+                        shift=self._shift(row.get(column["shift"])),
+                    )
+                )
+            except Exception as exc:  # noqa: BLE001
+                self._report.add(
+                    Issue(
+                        rule_id="unusable_assignment_row",
+                        severity=Severity.WARNING,
+                        entity="assignment",
+                        entity_id=f"row {index}: {employee_id or '(blank)'}",
+                        message=str(exc),
+                    )
                 )
         return out
 

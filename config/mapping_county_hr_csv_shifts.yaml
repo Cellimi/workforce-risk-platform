@@ -1,0 +1,31 @@
+# Harlow County HR export -> WRI canonical schema: the optional assignment history and the
+# shift on a discipline action. A companion to mapping_county_hr_csv.yaml.
+#
+# Kept in its own file so that the default export, whose manifest records the fingerprint
+# of mapping_county_hr_csv.yaml, is byte-for-byte what it was before shifts existed. The
+# generator writes these columns only with `--shifts`; the adapter reads them when present.
+#
+# Shift is never costed. It only places an action, and a person's time, in a group.
+
+files:
+  assignments: hr_asgn_hist.csv
+
+columns:
+  assignments:
+    EMP_NBR: employee_id
+    BEG_DT: start_date
+    END_DT: end_date
+    WORK_LOC: work_location
+    SHIFT_CD: shift
+  actions:
+    INCDT_SHIFT_CD: incident_shift
+    INCDT_LOC: incident_location
+
+codes:
+  shift:
+    D: day
+    E: evening
+    N: night
+    R: rotating
+    U: unknown
+    "": unknown

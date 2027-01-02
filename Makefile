@@ -2,7 +2,7 @@ VENV ?= .venv
 PY := $(VENV)/bin/python
 PIP := $(VENV)/bin/pip
 
-.PHONY: install lock lock-upgrade generate test lint fmt api serve ui demo clean package package-unlicensed
+.PHONY: install lock lock-upgrade generate generate-ml test lint fmt api serve ui demo clean package package-unlicensed
 
 # Every library at the exact version in requirements-dev.lock, each download checked
 # against the fingerprint recorded there, so everyone works on what the tests ran on.
@@ -37,6 +37,12 @@ lock-upgrade:
 
 generate:
 	$(PY) -m wri_engine.generator.cli --seed 20260917 --out data/synthetic
+
+# Test data for the machine learning components: shifts, case notes, letters and planted
+# effects, and the same with no effects at all. Not client data; not committed.
+generate-ml:
+	$(PY) -m wri_engine.generator.cli --seed 20260917 --shifts --narratives --out data/synthetic/ml
+	$(PY) -m wri_engine.generator.cli --seed 20260917 --shifts --narratives --no-effects --out data/synthetic/ml_null
 
 test:
 	$(VENV)/bin/pytest -q --cov --cov-report=term-missing --cov-fail-under=85

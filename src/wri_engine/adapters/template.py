@@ -1626,6 +1626,8 @@ class TemplateAdapter(SourceAdapter):
             assignments=assignments,
         )
         for issue in run_rules(data, self.org):
+            if issue.rule_id == "orphan_assignment" and issue.entity_id in employee_problems:
+                continue  # the unusable employee row is reported already
             if issue.rule_id == "orphan_action":
                 action = next(a for a in actions if a.action_id == issue.entity_id)
                 if action.employee_id in employee_problems:

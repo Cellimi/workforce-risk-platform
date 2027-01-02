@@ -68,8 +68,9 @@ Two sessions work on the engine: a chat session and a Claude Code session.
 | Phase 3, step 5: a library of starting figures for common interventions (placeholders) | Claude Code session | Done, PR #31 |
 | Phase 3, step 6: the owner's research in the library, confirmed by him; interventions aimed at chosen types of misconduct | Claude Code session | Done, `claude/library-research` |
 | Machine learning, step 1: the model rules in CLAUDE.md and `config/models.yaml` | Claude Code session | Done, PR #34 (merged 2027-01-01) |
-| Machine learning, step 2: shift and assignment fields, intake mapping, employee-years by group | Claude Code session | Built, `claude/ml-shift-assignments`; awaiting the owner's review |
+| Machine learning, step 2: shift and assignment fields, intake mapping, employee-years by group | Claude Code session | Done, PR #35 (merged 2027-01-01) |
 | Intake preview: a misconduct code's allowed values are the standard categories, not Y and N | Claude Code session | Done, PR #36 |
+| Machine learning, step 3: generator shifts, narratives, letters, planted effects | Claude Code session | Built, `claude/ml-generator`; awaiting the owner's review |
 
 ## Where things stand
 
@@ -1045,6 +1046,31 @@ It is built in six pull requests, in this order, each claimed here first:
 - The `classifications` table the spec lists with these fields belongs to the classifier,
   and comes in step 4. The county adapter reads shifts once the generator writes them
   (step 3).
+
+### Step 3, built: the generator's optional layers
+
+- **Three options**, `--shifts`, `--narratives` and `--no-effects`, and `make generate-ml`.
+  Settings in `config/generator_ml.yaml`; the county's shift codes in
+  `config/mapping_county_hr_csv_shifts.yaml`. See "Optional layers" in
+  `src/wri_engine/generator/README.md`.
+- **The default export is byte-for-byte unchanged**, for the demo seed (with its sample)
+  and another: `tests/test_generator_ml.py` holds every file to the digest it had on `main`
+  before this step. The layers run only after every default draw, and the default export
+  reads none of the new files.
+- **Same seed, same files** with every option, the Word files and PDFs included.
+- **Shifts**: an assignment history with moves, each incident's shift and place, and one job
+  family (equipment operators) left unrecorded so that its shift views are hidden.
+- **Planted effects**: deputies on nights at South District (attendance, 4x) and
+  maintenance workers at North Yard (rising to 2.5x), listed in the manifest and
+  `truth/planted_actions.csv` with six groups that have none. `--no-effects` also switches
+  off the embedded Phase 2 pattern.
+- **Case notes, legacy codes and letters**: an untidy note and a legacy code on each
+  action; theft and ethics notes whose answer is "Needs review"; 60 decision letters in
+  three layouts, as Word files and PDFs. Answer keys in `truth/`. The county's own codes
+  are untouched, so no cost moves, and no note is kept in the canonical data.
+- **The county adapter** reads the shift columns and the assignment history when present.
+- **Not done here**: the 200 held-out examples are the owner's to write or edit (open
+  decision 3). A classifier tested only on template notes would look better than it is.
 
 **Open decisions for the owner** (from the spec):
 
