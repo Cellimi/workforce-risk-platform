@@ -71,7 +71,8 @@ Two sessions work on the engine: a chat session and a Claude Code session.
 | Machine learning, step 2: shift and assignment fields, intake mapping, employee-years by group | Claude Code session | Done, PR #35 (merged 2027-01-01) |
 | Intake preview: a misconduct code's allowed values are the standard categories, not Y and N | Claude Code session | Done, PR #36 |
 | Machine learning, step 3: generator shifts, narratives, letters, planted effects | Claude Code session | Done, PR #37 (merged 2027-01-02) |
-| Machine learning, step 4: classifier (text extraction, keyword rules, trained model, review queue) | Claude Code session | Built, `claude/ml-classifier`; awaiting the owner's review |
+| Machine learning, step 4: classifier (text extraction, keyword rules, trained model, review queue) | Claude Code session | Done, PR #38 (merged 2027-01-02) |
+| Machine learning, step 5: outlook engine and backtest | Claude Code session | In progress, `claude/ml-outlook` |
 
 ## Where things stand
 
