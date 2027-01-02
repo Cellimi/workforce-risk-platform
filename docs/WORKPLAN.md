@@ -72,7 +72,7 @@ Two sessions work on the engine: a chat session and a Claude Code session.
 | Intake preview: a misconduct code's allowed values are the standard categories, not Y and N | Claude Code session | Done, PR #36 |
 | Machine learning, step 3: generator shifts, narratives, letters, planted effects | Claude Code session | Done, PR #37 (merged 2027-01-02) |
 | Machine learning, step 4: classifier (text extraction, keyword rules, trained model, review queue) | Claude Code session | Done, PR #38 (merged 2027-01-02) |
-| Machine learning, step 5: outlook engine and backtest | Claude Code session | In progress, `claude/ml-outlook` |
+| Machine learning, step 5: outlook engine and backtest | Claude Code session | Built, `claude/ml-outlook`; awaiting the owner's review |
 
 ## Where things stand
 
@@ -1136,6 +1136,48 @@ It is built in six pull requests, in this order, each claimed here first:
 - **Not done here**: the owner's 200 held-out examples (open decision 3);
   `python -m wri_engine.classification.evaluate --held-out FILE` scores on them once they
   exist. The optional language-model reader waits on open decision 2.
+
+### Step 5, built: the outlook engine and its backtest
+
+- **`src/wri_engine/outlook/pooled.py`**: the pooled count model the spec gives. A group's
+  rate is `(its actions + K x the rate above) / (its employee-years + K)`, so it starts at
+  the level above and moves toward its own record as its staffing time builds. `K` is not
+  set by anyone: it is learned, for each view and type, as the value under which the
+  client's own group counts were most likely (the gamma-Poisson model, searched on a fixed
+  grid, no randomness). The 80% range is the negative binomial one. The level above is the
+  job, for a job at a location or on a shift, and the job at that location for the
+  three-part view; one type of misconduct follows the same chain within that type.
+- **`src/wri_engine/outlook/forecast.py`**: each group's prediction over the next 12 months,
+  with its range; its rate per 100 employee-years beside the same job's elsewhere; how much
+  comes from its own record and how much from the level above, in a plain sentence; and the
+  cost, at the job's average net cost per action in the baseline (read, never written),
+  labelled an estimate. Actions count by incident date, if decided by the end of the
+  period; time ahead is staffed as the last 12 months were.
+- **The backtest comes first, for each view and type.** The last 12 months are hidden,
+  predicted from the rest, and compared. A view is shown only with at least 36 months of
+  records (counted in whole months), an error (mean Poisson deviance per group) lower than
+  the job average's as shown to three places, and the range holding the real count for 70%
+  to 90% of groups. Otherwise it shows no prediction, and says why.
+- **The acceptance line, on the synthetic county with shifts (seed 20260917).** The job at a
+  location, every type: error 2.628 against 2.646 for the job average, range held for 80%
+  of 40 groups. The job at a location on a shift: 1.222 against 1.251, 88% of 68 groups.
+  The planted night-shift group (deputies, South District, nights) ranks above every
+  no-effect group, second only to the pattern Phase 2 planted at the main jail; in the
+  dataset with no effects, `K` goes to the top of its span, every group is predicted at its
+  job's average, and every view fails its backtest: nothing unusual is shown.
+- **On 20 other seeds**, the job at a location beat the job average in 15 (tied in 3, where
+  the groups differed no more than chance; lost in 2) and passed its backtest in 15; the
+  three-part view passed in 9, the job on a shift in 2. As in the spec's own trial, the gain
+  is usually small. Views by one type of misconduct mostly fail the range test: their
+  counts are so small that an 80% range of whole numbers holds more than 90% of the time,
+  so it says little, and the gate hides them. Synthetic results show the pipeline works,
+  not that it predicts real discipline.
+- **The tests that must always hold**: the outlook changes no cost line and no record;
+  shuffling employee ids changes no prediction, and no prediction carries one; the same
+  records give the same predictions; a job without shift data has no shift views.
+- **Not here**: the endpoint, the page, the working papers' section and keeping each fitted
+  outlook in the engagement's folder (step 6); richer challenger models, which wait for a
+  client's overtime, vacancy or schedule data. No new setting and no new dependency.
 
 **Open decisions for the owner** (from the spec):
 
