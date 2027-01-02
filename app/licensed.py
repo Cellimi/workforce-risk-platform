@@ -231,7 +231,7 @@ def pages() -> list[str]:
         return ["Engagement"]
     out = ["Executive summary", "Cost matrix", "Patterns"]
     if can("view_records"):
-        out += ["Interventions", "Drill-down"]
+        out += ["Interventions", "Drill-down", "Code review"]
     out += ["Assumptions", "Data quality"]
     if can("manage_data"):
         out.append("Load data")
@@ -1019,7 +1019,29 @@ def _check(api: EngineClient, mapping: dict) -> dict | None:
     return preview
 
 
+def _step_letters(api: EngineClient) -> None:
+    with st.expander("Decision letters (optional)"):
+        st.caption(
+            "Word files, PDFs or text files. Each is matched to its action by file name "
+            "(A00123.pdf) or by the one action id its text contains, and read when the export "
+            "is committed: where an action's code is blank or not a standard category, the "
+            "classifier proposes one from what the letter says. A scanned PDF has no text and "
+            "goes to a person to read. Letters are kept with the client's files."
+        )
+        files = st.file_uploader(
+            "Letters", type=["docx", "pdf", "txt"], accept_multiple_files=True, key=_key("letters")
+        )
+        if files and st.button("Upload the letters"):
+            try:
+                result = api.intake_letters([(f.name, f.getvalue()) for f in files])
+            except ApiError as exc:
+                _error(exc)
+                return
+            st.success(f"{result['count']} letter(s) uploaded. They are read at commit.")
+
+
 def _step_preview(api: EngineClient, mapping: dict) -> None:
+    _step_letters(api)
     st.subheader("5. Check, then commit")
     if st.button("Check the mapping", type="primary"):
         _check(api, mapping)
@@ -1032,7 +1054,7 @@ def _step_preview(api: EngineClient, mapping: dict) -> None:
         st.info("The mapping has changed since it was last checked. Check it again.")
 
     report = preview["validation"]
-    cells = st.columns(4)
+    cells = st.columns(5)
     cells[0].metric("Employees", f"{preview['counts']['employees']:,}")
     cells[1].metric("Actions", f"{preview['counts']['actions']:,}")
     cells[2].metric(
@@ -1040,7 +1062,14 @@ def _step_preview(api: EngineClient, mapping: dict) -> None:
         preview["actions_that_would_be_excluded"],
         help="Excluded from every total because a blocking problem makes their cost untrustworthy.",
     )
-    cells[3].metric("Warnings", report["warnings"])
+    cells[3].metric(
+        "Codes to review",
+        preview.get("codes_awaiting_review", 0),
+        help="Actions whose code is blank or not a standard category but whose words were "
+        "read: the classifier proposes a code, and each waits on the Code review page, "
+        "uncosted, until a person approves one.",
+    )
+    cells[4].metric("Warnings", report["warnings"])
 
     if report["issues"]:
         st.dataframe(
@@ -1080,6 +1109,166 @@ def _step_preview(api: EngineClient, mapping: dict) -> None:
             f"Loaded {result['counts']['employees']:,} employees and "
             f"{result['counts']['actions']:,} actions. The other pages now show this data."
         )
+
+
+# ---------------------------------------------------------------------------
+# code review: the classifier's proposals, for a person to approve
+# ---------------------------------------------------------------------------
+def _pct(value) -> str:
+    return "-" if value is None else f"{value:.0%}"
+
+
+def code_review_page(api: EngineClient) -> None:
+    header(
+        "Code review",
+        "Misconduct codes the classifier proposed from a record's words, for a person to "
+        "approve or correct. Lowest confidence first.",
+    )
+    queue = api.classification_queue(limit=50)
+    st.caption(queue["note"])
+    if queue["unreviewed_settings"]:
+        st.warning(
+            "Settings not yet reviewed by the owner: " + ", ".join(queue["unreviewed_settings"])
+        )
+    proposer = queue.get("proposer") or api.classification_status()["proposer"]
+    st.markdown(f"**Proposing:** {proposer['kind']}")
+    st.metric("Waiting for a code", queue["awaiting"])
+    if not queue["items"]:
+        st.info("No action is waiting for a code.")
+    categories = {c["id"]: c for c in queue["categories"]}
+    labels = {c["id"]: c["label"] for c in queue["categories"]}
+    for item in queue["items"]:
+        proposal = item["proposal"]
+        title = labels.get(proposal["category"], "Needs review")
+        with st.expander(f"{item['action_id']}: {title} ({proposal['score']:.0%})", expanded=False):
+            _review_one(api, item, categories, labels)
+    _standings(api)
+
+
+def _review_one(api: EngineClient, item: dict, categories: dict, labels: dict) -> None:
+    proposal = item["proposal"]
+    st.markdown(f"**The record says:** {item['narrative'] or '(nothing in the export)'}")
+    st.caption(
+        f"Client's code: {item['client_code'] or '(blank)'}. {proposal['reason']} "
+        f"{item['why_review']}"
+    )
+    if proposal["evidence"]:
+        st.markdown("**Words it rested on:** " + ", ".join(f"`{w}`" for w in proposal["evidence"]))
+    for letter in item["letters"]:
+        st.markdown(f"**Letter {letter['file']}**")
+        if not letter["readable"]:
+            st.warning(letter["reason"])
+            continue
+        facts = letter["facts"] or {}
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {
+                        "Fact": name.replace("_", " "),
+                        "Letter says": fact["value"],
+                        "Export says": item["export"].get(name, ""),
+                        "Read from": fact["source"],
+                    }
+                    for name, fact in facts.items()
+                    if fact
+                ]
+            ),
+            hide_index=True,
+            width="stretch",
+        )
+    ids = list(categories)
+    proposed = proposal["category"] if proposal["category"] in categories else None
+    key = _key(f"review_{item['action_id']}")
+    other = st.checkbox(
+        "None of the twelve fits: use the client's own category", key=f"{key}_other"
+    )
+    if other:
+        custom = st.text_input("The client's category (one line)", key=f"{key}_custom")
+        category, subtype = None, None
+    else:
+        custom = None
+        category = st.selectbox(
+            "Category",
+            ids,
+            index=ids.index(proposed) if proposed else None,
+            format_func=labels.get,
+            key=f"{key}_category",
+        )
+        subtypes = categories[category]["subtypes"] if category else []
+        subtype = st.selectbox(
+            "Subtype",
+            subtypes,
+            index=subtypes.index(proposal["subtype"]) if proposal["subtype"] in subtypes else None,
+            key=f"{key}_subtype",
+        )
+    secondary = st.multiselect(
+        "Other charges (kept, not costed)",
+        [c for c in ids if c != category],
+        default=[c for c in proposal["secondary"] if c != category and c in categories],
+        format_func=labels.get,
+        key=f"{key}_secondary",
+    )
+    if st.button("Save this code", key=f"{key}_save", disabled=not (category or custom)):
+        decision = {"action_id": item["action_id"], "secondary": secondary}
+        if custom:
+            decision["custom_label"] = custom
+        else:
+            decision.update({"category": category, "subtype": subtype})
+        try:
+            api.classification_decide([decision])
+        except ApiError as exc:
+            _error(exc)
+            return
+        st.rerun()
+
+
+def _standings(api: EngineClient) -> None:
+    status = api.classification_status()
+    with st.expander("How each category's codes have held up under review"):
+        st.caption(
+            "A category may skip review for this client only when enough of its reviewed codes "
+            "were right. Drug and alcohol, use of force, and harassment or workplace violence "
+            "always go to a person."
+        )
+        if status["standings"]:
+            st.dataframe(
+                pd.DataFrame(
+                    [
+                        {
+                            "Category": s["category"],
+                            "Reviewed": s["reviewed"],
+                            "Right": s["correct"],
+                            "Precision": _pct(s["precision"]),
+                            "Skips review": "yes" if s["auto_accept"] else "no",
+                            "Why": s["reason"],
+                        }
+                        for s in status["standings"]
+                    ]
+                ),
+                hide_index=True,
+                width="stretch",
+            )
+    with st.expander("Trained models"):
+        st.caption(
+            f"{status['coded_records_with_words']:,} coded records with words to learn from. "
+            "A model is trained on this client's records only, tested against the keyword rules "
+            "on records it did not see, and used only if it beats them."
+        )
+        if status["models"]:
+            st.dataframe(pd.DataFrame(status["models"]), hide_index=True, width="stretch")
+        if can("manage_data") and st.button("Train a model on this client's records"):
+            try:
+                result = api.classification_train()
+            except ApiError as exc:
+                _error(exc)
+                return
+            if result["adopted"]:
+                st.success(
+                    f"The model beat the keyword rules on {result['held_out_records']} records "
+                    "it did not see, and proposes codes from now on."
+                )
+            else:
+                st.info("The model did not beat the keyword rules; the rules go on proposing.")
 
 
 # ---------------------------------------------------------------------------

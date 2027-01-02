@@ -1581,6 +1581,7 @@ PAGE_FUNCTIONS = {
     "Assumptions": assumptions_page,
     "Data quality": data_quality,
     "Load data": licensed.load_data_page,
+    "Code review": licensed.code_review_page,
     "Engagement": licensed.engagement_page,
 }
 

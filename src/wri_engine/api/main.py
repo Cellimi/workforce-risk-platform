@@ -54,6 +54,7 @@ from wri_engine.access.roles import (
     allows,
     project_identifier,
     project_named_colleagues,
+    pseudonymize,
     require,
 )
 from wri_engine.adapters.template import (
@@ -78,6 +79,10 @@ from wri_engine.aggregation.suppression import release_together
 from wri_engine.api.context import Ctx, Runtime, get_ctx
 from wri_engine.api.licensing import require_within_size
 from wri_engine.api.state import ADAPTERS, NoDataset, Workspaces, make_adapter, write_marker
+from wri_engine.classification.intake import LETTERS_DIR, current_proposer, models_in
+from wri_engine.classification.review import APPROVED, CORRECTED, Decision
+from wri_engine.classification.rules import NEEDS_REVIEW
+from wri_engine.classification.text import READABLE_SUFFIXES
 from wri_engine.costing.assumptions import MissingAssumptionError
 from wri_engine.costing.rates import DECIDING_OFFICIAL, SUPERVISOR, colleague_phrase
 from wri_engine.detection import (
@@ -352,6 +357,7 @@ def _dry_run(ctx: Ctx, directory: Path, source: str, mapping: dict | None):
         client_name=ctx.state.client_name,
         sector=ctx.state.sector,
         occupation_group=ctx.state.occupation_group,
+        decisions=ctx.state.decisions.latest() if source == TEMPLATE_SOURCE else None,
     )
     try:
         return adapter, adapter.load(directory)
@@ -402,6 +408,17 @@ def _commit(ctx: Ctx, staging: Path, source: str, mapping: dict | None, staged=N
     for new in staging.iterdir():
         if new.is_file():
             shutil.copyfile(new, target / new.name)
+    # Decision letters travel with the export they belong to.
+    letters_out, letters_in = target / LETTERS_DIR, staging / LETTERS_DIR
+    if letters_out.is_dir():
+        for old in letters_out.iterdir():
+            if old.is_file():
+                old.unlink()
+    if letters_in.is_dir():
+        letters_out.mkdir(exist_ok=True)
+        for new in letters_in.iterdir():
+            if new.is_file():
+                shutil.copyfile(new, letters_out / new.name)
     write_marker(target, source, mapping)
     response = _load_response(ctx, ctx.state.load())
     _usage(
@@ -546,6 +563,7 @@ def _preview(ctx: Ctx, mapping: dict) -> tuple[dict, bool]:
                 "assignments": len(staged.assignments),
             },
             "actions_that_would_be_excluded": report["excluded_actions"],
+            "codes_awaiting_review": len(getattr(adapter, "awaiting", [])),
             "codes_to_translate": codes_to_translate(directory, mapping),
             "validation": {**report, "issues": report["issues"][:200]},
         },
@@ -581,6 +599,300 @@ def intake_commit(ctx: Ctx = Depends(get_ctx)) -> dict:
     _require_usable(adapter, staged)
     _audit(ctx, "/intake/commit", detail={"files": sorted(p.name for p in directory.iterdir())})
     return _commit(ctx, directory, TEMPLATE_SOURCE, mapping, staged)
+
+
+# ---------------------------------------------------------------------------
+# the classifier: letters, the review queue, decisions, training
+# ---------------------------------------------------------------------------
+_LETTER_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,100}\.(docx|pdf|txt)$", re.I)
+MAX_CUSTOM_LABEL = 80
+CLASSIFIER_NOTE = (
+    "Every code here is a proposal for a person to approve. Only an approved code, or one "
+    "in a category that has met the auto-accept bar for this client, enters the discipline "
+    "record and the cost baseline; until then the action is set aside and reported. "
+    "Results on synthetic records show the pipeline works, not that it is accurate on real "
+    "records."
+)
+
+
+@router.post("/intake/letters", tags=["intake"])
+async def intake_letters(
+    files: list[UploadFile] = File(..., description="Decision letters: .docx, .pdf or .txt"),
+    ctx: Ctx = Depends(get_ctx),
+) -> dict:
+    """Upload the decision letters that go with the client's export. Each is matched to its
+    action by file name (`A00123.pdf`) or by the one action id its text contains, and read
+    when the export is loaded. They replace any letters uploaded before, and are kept with
+    the client's files, never in the database."""
+    _guard(ctx, Capability.MANAGE_DATA, "/intake/letters")
+    _engagement_only(ctx, "intake")
+    names = [f.filename or "" for f in files]
+    bad = [n for n in names if not _LETTER_NAME.match(n)]
+    if bad or len({n.lower() for n in names}) != len(names):
+        raise HTTPException(
+            400,
+            "letter names must be unique plain names ending in "
+            + ", ".join(READABLE_SUFFIXES)
+            + "; rejected: "
+            + ", ".join(repr(n) for n in bad or names),
+        )
+    payloads: dict[str, bytes] = {}
+    for upload in files:
+        data = await upload.read(ctx.max_upload_bytes + 1)
+        if len(data) > ctx.max_upload_bytes:
+            raise HTTPException(413, f"{upload.filename} is larger than the upload limit")
+        payloads[upload.filename] = data
+    _audit(ctx, "/intake/letters", detail={"letters": len(payloads)})
+    _replace_files(ctx.workspaces.intake_dir(ctx.engagement.id) / LETTERS_DIR, payloads)
+    return {"letters": sorted(payloads), "count": len(payloads)}
+
+
+def _masker(ctx: Ctx):
+    """Pseudonymize every employee id in a piece of client text, for a role that may not
+    see real identifiers. A letter is addressed to a person; the review queue is not."""
+    if allows(ctx.role, Capability.VIEW_REAL_IDENTIFIERS):
+        return lambda text: text
+    state = ctx.state
+    ids = {e.employee_id for e in state.dataset.employees}
+    if state.proposals is not None:
+        ids |= {q.case.export.get("employee_id", "") for q in state.proposals.queue}
+    ids.discard("")
+    if not ids:
+        return lambda text: text
+    pattern = re.compile(
+        r"(?<![A-Za-z0-9])("
+        + "|".join(re.escape(i) for i in sorted(ids, key=len, reverse=True))
+        + r")(?![A-Za-z0-9])"
+    )
+    return lambda text: pattern.sub(lambda m: pseudonymize(m.group(1)), text) if text else text
+
+
+def _queue_item(item, mask) -> dict:
+    case, proposal = item.case, item.proposal
+    letters = []
+    for letter in case.letters:
+        shown = letter.as_dict()
+        for fact in (shown["facts"] or {}).values():
+            if fact:
+                fact["value"], fact["source"] = mask(fact["value"]), mask(fact["source"])
+        letters.append(shown)
+    return {
+        "action_id": case.action_id,
+        "client_code": mask(case.raw_code),
+        "narrative": mask(case.narrative),
+        "export": {k: v for k, v in case.export.items() if k != "employee_id"},
+        "letters": letters,
+        "proposal": {
+            **proposal.as_dict(),
+            "evidence": [mask(w) for w in proposal.evidence],
+        },
+        "why_review": item.why,
+    }
+
+
+def _classifier_settings(ctx: Ctx) -> list[str]:
+    return [s for s in ctx.state.model_settings.unreviewed if s.startswith("classifier_")]
+
+
+@router.get("/classification/queue", tags=["classification"])
+def classification_queue(
+    limit: int = Query(200, ge=1, le=2000), ctx: Ctx = Depends(get_ctx)
+) -> dict:
+    """The records waiting for a person to choose their misconduct code, lowest confidence
+    first, each with the proposal, the words it rested on and what its letters say."""
+    _guard(ctx, Capability.VIEW_RECORDS, "/classification/queue")
+    state = ctx.state
+    state.ensure_loaded()
+    proposals = state.proposals
+    queue = list(proposals.queue) if proposals else []
+    _audit(ctx, "/classification/queue", detail={"awaiting": len(queue)})
+    mask = _masker(ctx)
+    return {
+        "awaiting": len(queue),
+        "shown": min(limit, len(queue)),
+        "items": [_queue_item(q, mask) for q in queue[:limit]],
+        "proposer": proposals.proposer if proposals else None,
+        "categories": [
+            {"id": c.id, "label": c.label, "subtypes": list(c.subtypes)}
+            for c in default_org_config().misconduct_categories.values()
+        ],
+        "unreviewed_settings": _classifier_settings(ctx),
+        "note": CLASSIFIER_NOTE,
+    }
+
+
+class CodeDecision(BaseModel):
+    action_id: str
+    category: str | None = Field(None, description="A standard misconduct category id")
+    custom_label: str | None = Field(
+        None,
+        description="Instead of a category: one the client uses that is not among the "
+        "standard twelve (theft, say). Kept as the client's own category.",
+    )
+    subtype: str | None = None
+    secondary: list[str] = Field(default_factory=list, max_length=11)
+
+
+class DecisionsRequest(BaseModel):
+    decisions: list[CodeDecision] = Field(..., min_length=1, max_length=500)
+
+
+def _check_decision(body: CodeDecision, pending: dict) -> tuple[str, str | None, bool]:
+    taxonomy = default_org_config().misconduct_categories
+    if body.action_id not in pending:
+        raise HTTPException(409, f"{body.action_id} is not waiting for a code")
+    if (body.category is None) == (body.custom_label is None):
+        raise HTTPException(400, f"{body.action_id}: give a category or a custom label, not both")
+    if body.custom_label is not None:
+        label = " ".join(body.custom_label.split())
+        if not label or len(label) > MAX_CUSTOM_LABEL:
+            raise HTTPException(
+                400,
+                f"{body.action_id}: a custom label is one line of {MAX_CUSTOM_LABEL} characters",
+            )
+        standard = {c.label.lower(): c.id for c in taxonomy.values()} | {i: i for i in taxonomy}
+        if label.lower() in standard:
+            raise HTTPException(400, f"{label!r} is a standard category: choose it by id")
+        category, custom = label, True
+    else:
+        if body.category == NEEDS_REVIEW or body.category not in taxonomy:
+            raise HTTPException(
+                400, f"{body.category!r} is not a misconduct category; choose one of the twelve"
+            )
+        category, custom = body.category, False
+        if body.subtype is not None and body.subtype not in taxonomy[category].subtypes:
+            raise HTTPException(400, f"{body.subtype!r} is not a subtype of {category}")
+    strangers = [c for c in body.secondary if c not in taxonomy or c == category]
+    if strangers:
+        raise HTTPException(400, f"not a secondary charge here: {', '.join(strangers)}")
+    return category, body.subtype, custom
+
+
+@router.post("/classification/decisions", tags=["classification"])
+def classification_decide(body: DecisionsRequest, ctx: Ctx = Depends(get_ctx)) -> dict:
+    """A person's choice of code for records in the queue: the proposal approved, or
+    corrected. Each is kept, with who chose it and when, and the action is then costed."""
+    _guard(ctx, Capability.VIEW_RECORDS, "/classification/decisions")
+    state = ctx.state
+    state.ensure_loaded()
+    pending = {q.case.action_id: q for q in (state.proposals.queue if state.proposals else ())}
+    if len({d.action_id for d in body.decisions}) != len(body.decisions):
+        raise HTTPException(400, "each action may be decided once per request")
+    at = datetime.now(UTC).isoformat(timespec="seconds")
+    made = []
+    for entry in body.decisions:
+        category, subtype, custom = _check_decision(entry, pending)
+        item = pending[entry.action_id]
+        same = not custom and category == item.proposal.category
+        made.append(
+            Decision(
+                action_id=entry.action_id,
+                text_fingerprint=item.case.fingerprint,
+                proposal=item.proposal.as_dict(),
+                category=category,
+                subtype=subtype,
+                secondary=tuple(sorted(set(entry.secondary))),
+                how=APPROVED if same else CORRECTED,
+                decided_by=_entered_by(ctx),
+                decided_at=at,
+                custom=custom,
+            )
+        )
+    _audit(
+        ctx,
+        "/classification/decisions",
+        detail={
+            "approved": sum(d.how == APPROVED for d in made),
+            "corrected": sum(d.how == CORRECTED for d in made),
+        },
+    )
+    state.decide(made)
+    return {
+        "decided": len(made),
+        "approved": sum(d.how == APPROVED for d in made),
+        "corrected": sum(d.how == CORRECTED for d in made),
+        "still_awaiting": len(state.proposals.queue) if state.proposals else 0,
+    }
+
+
+class TrainRequest(BaseModel):
+    seed: int = Field(0, description="The seed for the held-out draw and the model")
+
+
+def _models_listed(ctx: Ctx) -> list[dict]:
+    listed = []
+    for model in models_in(ctx.state.classification_dir):
+        test = model.meta.get("test") or {}
+        listed.append(
+            {
+                "proposer": model.proposer_id,
+                "trained_on": model.meta.get("trained_on"),
+                "engine_version": model.meta.get("engine_version"),
+                "examples": model.meta.get("examples"),
+                "data_fingerprint": model.meta.get("data_fingerprint"),
+                "adopted": bool(model.meta.get("adopted")),
+                "held_out_records": test.get("held_out_records"),
+                "rules_macro_f1": (test.get("rules") or {}).get("macro_f1"),
+                "model_macro_f1": (test.get("model") or {}).get("macro_f1"),
+            }
+        )
+    return listed
+
+
+@router.post("/classification/train", tags=["classification"])
+def classification_train(
+    body: TrainRequest = Body(default=TrainRequest()), ctx: Ctx = Depends(get_ctx)
+) -> dict:
+    """Train a model on this client's coded records, and test it against the keyword rules
+    on records it did not see. It is kept either way, with its results; it proposes codes
+    from then on only if it beat the rules."""
+    _guard(ctx, Capability.MANAGE_DATA, "/classification/train")
+    state = ctx.state
+    try:
+        result = state.train_classifier(
+            seed=body.seed, trained_on=datetime.now(UTC).date().isoformat()
+        )
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from None
+    _audit(
+        ctx,
+        "/classification/train",
+        detail={"examples": result.trained.meta["examples"], "adopted": result.model_beats_rules},
+    )
+    return {
+        **result.as_dict(),
+        "adopted": result.model_beats_rules,
+        "proposer": result.trained.proposer_id if result.model_beats_rules else "keyword_rules",
+        "kept": state.classification_dir is not None,
+        "unreviewed_settings": _classifier_settings(ctx),
+        "note": CLASSIFIER_NOTE,
+    }
+
+
+@router.get("/classification/status", tags=["classification"])
+def classification_status(ctx: Ctx = Depends(get_ctx)) -> dict:
+    """What proposes codes for this client, how each category's codes have held up under
+    review, and whether any category may skip review."""
+    _guard(ctx, Capability.VIEW_RECORDS, "/classification/status")
+    state = ctx.state
+    state.ensure_loaded()
+    _audit(ctx, "/classification/status")
+    proposals = state.proposals
+    everything = state.decisions.everything()
+    return {
+        "awaiting": len(proposals.queue) if proposals else 0,
+        "decided": len({d.action_id for d in everything}),
+        "coded_records_with_words": len(state.labelled),
+        "proposer": (
+            proposals.proposer
+            if proposals
+            else current_proposer(state.classification_dir).describe()
+        ),
+        "standings": [s.as_dict() for s in proposals.standings.values()] if proposals else [],
+        "models": _models_listed(ctx),
+        "unreviewed_settings": _classifier_settings(ctx),
+        "note": CLASSIFIER_NOTE,
+    }
 
 
 @router.get("/datasets/validation", tags=["datasets"])

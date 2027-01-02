@@ -1,0 +1,101 @@
+# The classifier's keyword rules: the baseline a trained model has to beat, and what
+# proposes a code for a client until a model trained on that client's records beats them
+# (the owner's machine learning spec of 2027-01-01, "Models, in the order to build them").
+#
+# How a rule is matched (src/wri_engine/classification/rules.py):
+#   - the text is lowercased, its punctuation dropped and the abbreviations below expanded;
+#   - a keyword matches where its words appear in that order, as whole words;
+#   - each category scores the number of its keywords that match, summed over its subtypes,
+#     and the highest-scoring category is proposed, with its best subtype and the words that
+#     matched as its evidence;
+#   - the other categories that match are proposed as secondary charges;
+#   - text that matches nothing, or matches "needs_review" at least as strongly as any
+#     category, goes to a person to choose.
+#
+# "needs_review" is not a category. It is the work queue for text that fits none of the
+# twelve, such as theft and ethics cases; the person reviewing chooses the code.
+#
+# This is vocabulary, not a threshold, so it carries no status of its own. Every proposal,
+# whatever made it, still goes to a person unless its category has met the auto-accept bar
+# in config/models.yaml, and the categories listed there as always reviewed never skip one.
+# Categories and subtypes are the ones in config/org_county.yaml, unchanged.
+
+abbreviations:
+  ee: employee
+  emp: employee
+  supv: supervisor
+  sup: supervisor
+  sgt: sergeant
+  w/o: without
+  w/: with
+  approx: approximately
+  b/c: because
+  rpt: report
+  rptd: reported
+  hrs: hours
+  min: minutes
+  mins: minutes
+  veh: vehicle
+  dept: department
+  b4: before
+  recd: received
+  awol: absent without leave
+  ncns: no call no show
+  uof: use of force
+  mva: vehicle accident
+  ot: overtime
+  ofc: officer
+  dep: deputy
+
+keywords:
+  attendance_awol:
+    Unscheduled absence: [called off, call off, unscheduled absence, no leave balance, without approved leave, did not have approved leave]
+    Failure to report: [failed to report, did not report for, did not call in, no call, no show]
+    AWOL: [absent without leave, did not return, could not reach]
+    Leave abuse: [sick leave, pattern of absence, second job]
+  tardiness:
+    Late to shift: [minutes late, arrived late, late for the, late to roll call, tardy]
+    Late from break: [late from, late coming back, meal break]
+    Repeated tardiness: [late arrival, repeated tardiness, tardiness]
+  time_falsification:
+    Timesheet falsification: [timesheet, time sheet, not worked, not on site]
+    Buddy punching: [clocked in for, badge swipe, on this employee's behalf, punched in for]
+    Unearned overtime claim: [overtime slip, claimed, overtime claim, post log]
+  insubordination:
+    Refusal of direct order: [direct order, refused an order, refused to, declined to complete, after being ordered]
+    Disrespect toward supervisor: [disrespectful, profanity toward, insubordinate]
+  conduct_unbecoming:
+    Public conduct: [member of the public, rude, complaint from a resident, discourteous]
+    Social media conduct: [social media, posted, online post]
+    Untruthfulness: [false account, untruthful, lied, dishonest]
+  policy_violation:
+    Report writing: [incident report, required report, filed late, incomplete report]
+    Evidence handling: [evidence, property bag, not logged, chain of custody]
+    Safety procedure: [lockout, safety check, written procedure, safety procedure]
+    Records access: [accessed records, records system, looked up, no work reason]
+  use_of_force:
+    Excessive force: [excessive force, exceeded what the situation required, struck]
+    Failure to report force: [use of force, force incident, did not report a use of force]
+    De-escalation failure: [de-escalation, deescalation, escalated, hands on]
+  vehicle_misuse:
+    Preventable accident: [backed, rear ended, preventable, vehicle accident, collision]
+    Unauthorized use: [personal errand, taken home, county vehicle, county truck]
+    Pursuit policy violation: [pursuit]
+  harassment_violence:
+    Harassment: [harass, harassing, harassment, unwelcome comments]
+    Hostile conduct: [hostile, shouted, crowded, intimidating]
+    Threats: [threatened, threatening, threat]
+  drug_alcohol:
+    Positive test: [tested positive, came back positive, positive test, random test]
+    Refusal to test: [refused a reasonable suspicion test, refused to test, declined the post accident test, refused test]
+    On-duty impairment: [impaired, odor of alcohol, slurring, intoxicated, under the influence]
+  neglect_of_duty:
+    Failure to respond: [did not respond, failed to answer, radio calls, call for service]
+    Post abandonment: [abandoned post, left the assigned post, unattended, left post]
+    Inattention to duty: [asleep, sleeping, missed required rounds, inattentive]
+  off_duty_misconduct:
+    Off-duty arrest: [arrested, cited by another agency, charges pending]
+    Off-duty conduct: [off duty, brought discredit]
+  # Theft and ethics: no clear home among the twelve categories, so a person decides.
+  needs_review:
+    Theft or ethics: [fuel card, personal fuel, tools missing, gift cards, vendor, credit card, personal purchases, steered a contract, relative's company, collection box, admitted taking, stole, theft, embezzle]

@@ -7,8 +7,9 @@ Everything an installation owns is in its data directory:
     pseudonym.salt      what makes an analyst's masked employee ids stable; lose it and
                         every masked id changes
     engagements/        each client's files, one folder per engagement: the export as
-                        received, each person's disclosure ledger, and the appraisals
-                        kept with what an investigation found
+                        received with its decision letters, each person's disclosure
+                        ledger, the appraisals kept with what an investigation found, and
+                        the classifier's decisions and trained models
     audit_log.jsonl     who asked for what
 
 A backup is one `.tar.gz` holding those, followed by a `MANIFEST.json` that says which

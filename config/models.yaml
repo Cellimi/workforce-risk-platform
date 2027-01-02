@@ -44,6 +44,32 @@ settings:
   last_reviewed: '2027-01-01'
   notes: 'How many reviewed examples of a category, from this client, the precision above must rest on before that category may skip review. Fewer, and every code in it still goes to a person.'
 
+- id: classifier_holdout_share
+  value: 0.25
+  low: 0.25
+  high: 0.25
+  unit: proportion
+  applies_to: {component: classifier}
+  source: 'Proposed by the build session for step 4 of the owner''s machine learning spec of 2027-01-01, which says the trained model ships only when it beats the keyword rules on a held-out set but gives no share. A quarter is a common choice. Not yet reviewed.'
+  confidence: low
+  owner: Michael V. Celli
+  status: TBD-MIKE
+  last_reviewed: '2027-01-02'
+  notes: 'When a model is trained on a client''s coded records, this share of them, drawn by a seeded lot category by category, is kept back. The model and the keyword rules both propose codes for the records kept back, and the model is used for that client only if it scores better, category by category.'
+
+- id: classifier_min_training_examples
+  value: 500
+  low: 500
+  high: 500
+  unit: labelled examples
+  applies_to: {component: classifier}
+  source: 'Proposed by the build session for step 4 of the owner''s machine learning spec of 2027-01-01. On the synthetic county, a model trained on about 520 case notes did not beat the keyword rules, and one trained on about 1,560 did; 500 is a floor below which the held-out comparison rests on too few records to mean much. Not yet reviewed.'
+  confidence: low
+  owner: Michael V. Celli
+  status: TBD-MIKE
+  last_reviewed: '2027-01-02'
+  notes: 'A model is not trained for a client until it has at least this many coded records with words to learn from: rows whose code the client''s mapping gives, and codes a person approved or corrected. Below it the keyword rules propose.'
+
 # ---------------------------------------------------------------- outlook
 - id: outlook_horizon_months
   value: 12

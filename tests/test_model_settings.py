@@ -25,12 +25,15 @@ from wri_engine.model_settings import (
 )
 from wri_engine.paths import CONFIG_DIR
 
-#: Every model setting still standing as the spec proposed it, not yet reviewed by the owner.
+#: Every model setting still standing as proposed (by the spec, or by the build where the spec
+#: gives no number), not yet reviewed by the owner.
 #: When the owner reviews one, in his own words, take it out of this set in the same change.
 MODELS_AWAITING_OWNER_REVIEW = {
     "classifier_auto_accept_min_precision",
     "classifier_auto_accept_min_examples",
     "classifier_always_review_categories",
+    "classifier_holdout_share",
+    "classifier_min_training_examples",
     "outlook_horizon_months",
     "outlook_range_level",
     "outlook_backtest_min_years",
@@ -78,6 +81,8 @@ def test_every_setting_loads_by_id_with_the_spec_values():
     assert {i: settings.value(i) for i in SETTING_IDS} == {
         "classifier_auto_accept_min_precision": Decimal("0.95"),
         "classifier_auto_accept_min_examples": Decimal("50"),
+        "classifier_holdout_share": Decimal("0.25"),
+        "classifier_min_training_examples": Decimal("500"),
         "outlook_horizon_months": Decimal("12"),
         "outlook_range_level": Decimal("0.80"),
         "outlook_backtest_min_years": Decimal("3"),

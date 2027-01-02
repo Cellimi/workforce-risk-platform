@@ -300,7 +300,7 @@ def test_the_template_offers_the_new_fields(tmp_path):
     header = archive.read("assignments.csv").decode().strip().split(",")
     assert header == ["employee_id", "start_date", "end_date", "work_location", "shift"]
     actions = archive.read("actions.csv").decode().strip().split(",")
-    assert actions[-2:] == ["incident_shift", "incident_location"]
+    assert actions[-3:] == ["incident_shift", "incident_location", "narrative"]
     assert TABLES["assignments"].field("shift").choices == (
         "day",
         "evening",

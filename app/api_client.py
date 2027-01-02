@@ -372,6 +372,29 @@ class EngineClient:
     def intake_commit(self) -> dict:
         return self._request("POST", "/intake/commit").json()
 
+    def intake_letters(self, files: list[tuple[str, bytes]]) -> dict:
+        """Decision letters (.docx, .pdf, .txt) that go with the client's export."""
+        return self._request(
+            "POST",
+            "/intake/letters",
+            files=[("files", (name, data, "application/octet-stream")) for name, data in files],
+        ).json()
+
+    # -- the classifier: proposed codes for a person to approve --------------
+    def classification_queue(self, limit: int = 200) -> dict:
+        return self._request("GET", "/classification/queue", params={"limit": limit}).json()
+
+    def classification_decide(self, decisions: list[dict]) -> dict:
+        return self._request(
+            "POST", "/classification/decisions", json={"decisions": decisions}
+        ).json()
+
+    def classification_status(self) -> dict:
+        return self._request("GET", "/classification/status").json()
+
+    def classification_train(self, seed: int = 0) -> dict:
+        return self._request("POST", "/classification/train", json={"seed": seed}).json()
+
     def upload_template_files(self, files: list[tuple[str, bytes]]) -> dict:
         return self._request(
             "POST",

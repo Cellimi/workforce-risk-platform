@@ -308,6 +308,7 @@ def test_a_client_reader_sees_only_what_their_role_allows(server):
     options = at.sidebar.radio[0].options
     assert "Drill-down" not in options
     assert "Load data" not in options
+    assert "Code review" not in options
     assert "Your role: Client reader" in [c.value for c in at.sidebar.caption]
     at = go(at, "Executive summary")
     assert "The engagement lead loads it" in texts(at)
@@ -1168,3 +1169,44 @@ def test_starting_from_the_library_fills_the_form_and_marks_the_placeholders(tmp
         thread.join(timeout=5)
         STATE.load(SYNTHETIC_DIR / "sample")
         STATE._appraisals = None
+
+
+def test_a_proposed_code_is_approved_on_the_code_review_page(server, tmp_path):
+    """The classifier's proposals wait for a person; saving one takes it off the queue."""
+    import httpx
+
+    from classifier_fixture import narrated_template, template_files
+    from wri_engine.access.roles import Role
+
+    url, store = server
+    owner = store.get_user_by_email(OWNER[0])
+    engagement = store.create_engagement(
+        name="FY27 review",
+        client_name="Pine Valley County",
+        sector="public_sector",
+        created_by=owner.id,
+    )
+    store.set_member(engagement.id, owner.id, Role.ADMIN)
+    narrated_template(tmp_path / "export")
+    token = httpx.post(f"{url}/auth/login", json={"email": OWNER[0], "password": OWNER[1]})
+    response = httpx.post(
+        f"{url}/engagements/{engagement.id}/datasets/upload",
+        params={"source": "wri_template"},
+        files=[("files", (n, d, "text/csv")) for n, d in template_files(tmp_path / "export")],
+        headers={"Authorization": f"Bearer {token.json()['token']}"},
+        timeout=60,
+    )
+    assert response.status_code == 200, response.text
+
+    at = sign_in(open_app(url), OWNER)
+    at = go(at, "Code review")
+    assert not at.exception
+    waiting = int(metric(at, "Waiting for a code"))
+    assert waiting > 0
+    assert "Every code here is a proposal for a person to approve" in texts(at)
+    labelled(at.selectbox, "Category").set_value("tardiness")
+    at = at.run()
+    labelled(at.button, "Save this code").click()
+    at = at.run()
+    assert not at.exception
+    assert int(metric(at, "Waiting for a code")) == waiting - 1

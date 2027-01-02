@@ -37,6 +37,9 @@ from pathlib import Path
 
 from wri_engine.adapters.base import Issue, Severity, SourceAdapter
 from wri_engine.adapters.validation import run_rules
+from wri_engine.classification.intake import LETTERS_DIR, CaseText, read_letters
+from wri_engine.classification.model import Example
+from wri_engine.classification.review import Decision
 from wri_engine.orgconfig import OrgConfig, default_org_config
 from wri_engine.schema import (
     ActionType,
@@ -591,6 +594,25 @@ TEMPLATE: tuple[TableSpec, ...] = (
                     "location of incident",
                     "incident site",
                     "incident facility",
+                ),
+            ),
+            _f(
+                "narrative",
+                False,
+                "text",
+                "What happened, in words: the charge as written, or a case note. Where the "
+                "misconduct code is blank or is not a standard category, the classifier reads "
+                "it and proposes one, and a person approves it before the action is costed. "
+                "Kept with the client's files, never in the database; no cost depends on it.",
+                synonyms=(
+                    "narrative",
+                    "charge narrative",
+                    "chrg narr",
+                    "case note",
+                    "case notes",
+                    "incident narrative",
+                    "charge description",
+                    "incident description",
                 ),
             ),
         ),
@@ -1359,6 +1381,11 @@ def _mode(values: list):
     return Counter(values).most_common(1)[0][0]
 
 
+#: Marks a row whose code waits for a person. Not a template field, so no client column
+#: can carry it.
+_AWAITING = "\x00awaiting_review"
+
+
 class _RowError(ValueError):
     def __init__(self, message: str, field_name: str | None = None):
         super().__init__(message)
@@ -1374,9 +1401,18 @@ class TemplateAdapter(SourceAdapter):
         agency_name: str = "Client",
         sector: str | None = None,
         occupation_group: str | None = None,
+        decisions: dict[str, Decision] | None = None,
     ):
         super().__init__()
         self.mapping = mapping if isinstance(mapping, Mapping) else parse_mapping(mapping)
+        #: The codes a person has chosen in the review queue, by action id (see
+        #: `wri_engine.classification.review`). Only these, or a code the mapping gives,
+        #: become an action's misconduct category.
+        self.decisions = dict(decisions or {})
+        #: Filled by `load`: the records waiting for a person to choose their code, and
+        #: the coded records with words that a client's model may learn from.
+        self.awaiting: list[CaseText] = []
+        self.labelled: list[Example] = []
         self.agency_name = agency_name
         #: The engagement's sector. It decides which benefits group a wage is loaded under
         #: and which turnover profiles the engine will run, so it comes from the engagement
@@ -1602,6 +1638,7 @@ class TemplateAdapter(SourceAdapter):
         path = Path(path)
         employee_rows = self._rows(path, "employees")
         action_rows = self._rows(path, "actions")
+        self._route_codes(path, action_rows)
         self.org = self._build_org(employee_rows, action_rows)
 
         employees, employee_problems = self._load_employees(employee_rows)
@@ -1764,6 +1801,73 @@ class TemplateAdapter(SourceAdapter):
             )
         )
 
+    # -- codes from words --------------------------------------------------------
+    def _standard(self, raw: str) -> str | None:
+        return self._categories.get(raw) or self._categories.get(_norm(raw)) if raw else None
+
+    def _route_codes(self, path: Path, rows: list[dict]) -> None:
+        """Decide, for each action, where its misconduct code comes from: the mapping, a
+        person's decision in the review queue, or (until there is one) nowhere yet.
+
+        Only a record with words (a mapped narrative, or a letter) whose code is not a
+        standard category is held for review. Every other record loads as it always did.
+        """
+        ids = {r["action_id"] for r in rows if r["action_id"]}
+        letters = read_letters(path / LETTERS_DIR, ids)
+        for name in letters.unmatched:
+            self._issue(
+                "unmatched_letter",
+                "file",
+                f"{LETTERS_DIR}/{name}",
+                "This letter names no action in the export (by its file name or in its text), "
+                "so it was not read for any record.",
+                severity=Severity.WARNING,
+            )
+        for name in letters.ambiguous:
+            self._issue(
+                "unmatched_letter",
+                "file",
+                f"{LETTERS_DIR}/{name}",
+                "This letter names more than one action, so it was not read for any record. "
+                "Name the file after its action id.",
+                severity=Severity.WARNING,
+            )
+        for row in rows:
+            action_id = row["action_id"]
+            attached = letters.by_action.get(action_id, ())
+            if not action_id or not (row["narrative"] or attached):
+                continue
+            case = CaseText(
+                action_id,
+                row["misconduct_category"],
+                row["narrative"],
+                attached,
+                export={
+                    "employee_id": row["employee_id"],
+                    "incident_date": row["incident_date"],
+                    "decision_date": row["decision_date"],
+                    "action_type": row["action_type"],
+                    "suspension_days": row["suspension_days"],
+                },
+            )
+            standard = self._standard(row["misconduct_category"])
+            if standard:  # the client's own code wins, and teaches the model
+                if case.text:
+                    self.labelled.append(Example(case.text, standard, "client_code"))
+                continue
+            decision = self.decisions.get(action_id)
+            if decision is not None and decision.text_fingerprint == case.fingerprint:
+                row["misconduct_category"] = decision.category
+                if decision.subtype:
+                    row["misconduct_subtype"] = decision.subtype
+                if case.text:
+                    self.labelled.append(
+                        Example(case.text, self._category(decision.category), "review")
+                    )
+                continue
+            row[_AWAITING] = "1"
+            self.awaiting.append(case)
+
     # -- the organization, from the data -------------------------------------
     def _category(self, raw: str) -> str:
         return self._categories.get(raw) or self._categories.get(_norm(raw)) or _slug(raw)
@@ -1847,7 +1951,7 @@ class TemplateAdapter(SourceAdapter):
         custom: dict[str, str] = {}
         for row in action_rows:
             raw = row["misconduct_category"]
-            if not raw:
+            if not raw or row.get(_AWAITING):
                 continue
             category_id = self._category(raw)
             if category_id not in by_id:
@@ -2050,6 +2154,19 @@ class TemplateAdapter(SourceAdapter):
                     raise _RowError("action_id is blank", "action_id")
                 if action_id in seen:
                     raise _RowError(f"action_id {action_id} appears more than once", "action_id")
+                if row.get(_AWAITING):
+                    seen.add(action_id)
+                    self._issue(
+                        "awaiting_code_review",
+                        "action",
+                        action_id,
+                        "The misconduct code is blank or is not a standard category, so the "
+                        "classifier proposed one from the record's words. It is set aside, not "
+                        "costed, until a person approves a code in the review queue.",
+                        "misconduct_category",
+                        (action_id,),
+                    )
+                    continue
                 if not row["misconduct_category"]:
                     raise _RowError("misconduct_category is blank", "misconduct_category")
                 days = int(self._number(row["suspension_days"], "suspension_days", Decimal(0)))

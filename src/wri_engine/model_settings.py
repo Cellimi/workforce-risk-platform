@@ -45,6 +45,8 @@ MODELS_FILE = CONFIG_DIR / "models.yaml"
 AUTO_ACCEPT_MIN_PRECISION = "classifier_auto_accept_min_precision"
 AUTO_ACCEPT_MIN_EXAMPLES = "classifier_auto_accept_min_examples"
 ALWAYS_REVIEW = "classifier_always_review_categories"
+HOLDOUT_SHARE = "classifier_holdout_share"
+MIN_TRAINING_EXAMPLES = "classifier_min_training_examples"
 HORIZON_MONTHS = "outlook_horizon_months"
 RANGE_LEVEL = "outlook_range_level"
 BACKTEST_MIN_YEARS = "outlook_backtest_min_years"
@@ -56,6 +58,8 @@ SHIFT_UNKNOWN_MAX_SHARE = "outlook_shift_unknown_max_share"
 SETTING_IDS = (
     AUTO_ACCEPT_MIN_PRECISION,
     AUTO_ACCEPT_MIN_EXAMPLES,
+    HOLDOUT_SHARE,
+    MIN_TRAINING_EXAMPLES,
     HORIZON_MONTHS,
     RANGE_LEVEL,
     BACKTEST_MIN_YEARS,
@@ -69,7 +73,7 @@ LIST_IDS = (ALWAYS_REVIEW,)
 #: A share: between 0 and 1.
 PROPORTION = "proportion"
 #: Units that count whole things.
-WHOLE_UNITS = ("reviewed examples", "months", "years")
+WHOLE_UNITS = ("reviewed examples", "labelled examples", "months", "years")
 SECTIONS = ("settings", "category_lists")
 
 

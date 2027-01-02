@@ -71,7 +71,7 @@ Two sessions work on the engine: a chat session and a Claude Code session.
 | Machine learning, step 2: shift and assignment fields, intake mapping, employee-years by group | Claude Code session | Done, PR #35 (merged 2027-01-01) |
 | Intake preview: a misconduct code's allowed values are the standard categories, not Y and N | Claude Code session | Done, PR #36 |
 | Machine learning, step 3: generator shifts, narratives, letters, planted effects | Claude Code session | Done, PR #37 (merged 2027-01-02) |
-| Machine learning, step 4: classifier (text extraction, keyword rules, trained model, review queue) | Claude Code session | In progress, `claude/ml-classifier` |
+| Machine learning, step 4: classifier (text extraction, keyword rules, trained model, review queue) | Claude Code session | Built, `claude/ml-classifier`; awaiting the owner's review |
 
 ## Where things stand
 
@@ -1072,6 +1072,53 @@ It is built in six pull requests, in this order, each claimed here first:
 - **The county adapter** reads the shift columns and the assignment history when present.
 - **Not done here**: the 200 held-out examples are the owner's to write or edit (open
   decision 3). A classifier tested only on template notes would look better than it is.
+
+### Step 4, built: the classifier
+
+- **`src/wri_engine/classification/`**: text from a CSV column, a Word file or a text PDF
+  (a scan is not guessed at: it goes to a person, with the reason); a letter's charge,
+  incident date, decision date, penalty and days, each shown beside the words it was read
+  from (all 240 letters of four synthetic datasets read correctly; the one whose days
+  contradict its action type is read as written, for the reviewer to see); keyword rules
+  by category and subtype in `config/classifier_keywords.yaml`; and TF-IDF with logistic
+  regression, whose deciding words are shown.
+- **The trained model beats the rules on the held-out set.** Trained on the case notes of
+  three synthetic datasets (1,563 notes), scored on a fourth (seed 7, 519 notes) that no
+  choice about the model was made on: average F1 over categories 0.892 for the model
+  against 0.785 for the rules, with precision and recall per category (`make
+  classifier-eval`). **Trained on one dataset's 521 notes, it does not** (0.771): a small
+  client's coded history is not enough, and then the rules go on proposing. The keyword
+  rules were written knowing the generator's phrasing, and both find template notes easier
+  than real ones. These results show the pipeline works, not that it is accurate on real
+  records.
+- **Which records it reads**: those with words (the template's new optional `narrative`
+  column, or a decision letter uploaded with `POST /intake/letters`) whose code is blank or
+  not a standard category. A code the mapping gives always wins, and those records are what
+  the client's model learns from. An export with no words mapped loads exactly as before.
+- **No code is committed without approval or the bar.** A record waiting for a code is set
+  aside from the baseline and reported (`awaiting_code_review`), never costed under a
+  guess. A person approves or corrects it on the Code review page
+  (`POST /classification/decisions`), which takes one of the twelve categories or, where none
+  fits (theft, say), the client's own; only then is the action costed. A category skips
+  review for a client only at 95% precision on 50 reviewed codes from that proposer; drug
+  and alcohol, use of force and harassment always go to a person; "Needs review" always
+  does. Codes accepted by the bar never count towards it.
+- **Kept in the engagement's folder**: every decision (who, when, the proposal and the words
+  it rested on) in `classification/decisions.jsonl`, only ever added to; each trained model
+  as plain JSON with its version, training date, data fingerprint and test results, a new
+  file each time, used only if it beat the rules. Nothing of the client's text goes to the
+  database or the audit log. A decision applies only while the words it was made on are
+  unchanged.
+- **Who sees what**: the queue and status are for `hr_analyst` and `admin`; an analyst sees
+  pseudonyms wherever a letter names an employee. Training is for `admin`
+  (`POST /classification/train`).
+- **Two new settings**, both `TBD-MIKE` and proposed by the build because the spec gives no
+  number: `classifier_holdout_share` (0.25) and `classifier_min_training_examples` (500).
+- **Dependencies**: scikit-learn, numpy and pypdf, declared and locked (pypdf moved from the
+  test tools to the engine). scipy, joblib and threadpoolctl come with scikit-learn.
+- **Not done here**: the owner's 200 held-out examples (open decision 3);
+  `python -m wri_engine.classification.evaluate --held-out FILE` scores on them once they
+  exist. The optional language-model reader waits on open decision 2.
 
 **Open decisions for the owner** (from the spec):
 

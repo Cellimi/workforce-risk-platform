@@ -39,6 +39,9 @@ CORE_IS_USED_AS = {
     "cryptography": "cryptography",
     "httpx": "httpx",  # reaching the firm's identity provider
     "pyjwt": "jwt",  # checking what the identity provider signs
+    "pypdf": "pypdf",  # the classifier reads decision letters saved as PDFs
+    "numpy": "numpy",  # the classifier's trained model
+    "scikit-learn": "sklearn",  # the classifier's trained model
     "uvicorn": None,  # the server the API is run under; started as a command
     "python-multipart": None,  # FastAPI needs it to read an uploaded file
 }
@@ -107,8 +110,10 @@ def test_what_is_tested_is_what_ships():
         assert {v for v, _ in entries} == {v for v, _ in DEVELOPMENT[name]}, name
     extra = set(DEVELOPMENT) - set(RUNTIME)
     assert {"pytest", "ruff", "hypothesis"} <= extra
-    # Nothing that exists only for testing reaches the image.
-    assert not {"pytest", "pytest-cov", "ruff", "hypothesis", "pypdf", "coverage"} & set(RUNTIME)
+    # Nothing that exists only for testing reaches the image. (pypdf was a test tool until
+    # the classifier began reading decision letters saved as PDFs; it is the engine's now.)
+    assert not {"pytest", "pytest-cov", "ruff", "hypothesis", "coverage"} & set(RUNTIME)
+    assert "pypdf" in RUNTIME
 
 
 def test_this_environment_is_the_locked_one():
@@ -140,8 +145,12 @@ def test_the_engine_declares_only_what_it_uses():
                 f"{name} is declared but the engine never imports {module}"
             )
     # And the other way: the engine imports nothing third-party it does not declare.
+    declared_modules = {m for m in CORE_IS_USED_AS.values() if m}
     for module in ("pandas", "numpy", "duckdb", "streamlit", "plotly", "requests", "authlib"):
-        assert module not in engine_imports, f"the engine imports {module} without declaring it"
+        if module not in declared_modules:
+            assert module not in engine_imports, f"the engine imports {module} without declaring it"
+    # The screen's table library is still not the engine's.
+    assert "pandas" not in engine_imports
 
 
 def test_the_screen_declares_what_it_uses():
